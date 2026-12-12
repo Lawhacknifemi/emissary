@@ -11,9 +11,16 @@ const TagRelayStatePending = "PENDING"
 // TagRelayStateActive means the relay accepted the Follow and is sending tagged posts
 const TagRelayStateActive = "ACTIVE"
 
+// TagRelayProviderTagsPub is the tags.pub relay, which names a tag's actor by WebFinger as name@tags.pub
+const TagRelayProviderTagsPub = "TAGSPUB"
+
+// TagRelayProviderBuzz is the FediBuzz relay, which names a tag's actor https://relay.fedi.buzz/tag/{name}
+const TagRelayProviderBuzz = "BUZZ"
+
 // TagRelay records that the @application actor follows a #hashtag relay (such as tags.pub) for this server
 type TagRelay struct {
 	TagRelayID primitive.ObjectID `json:"tagRelayId" bson:"_id"`      // Unique ID of this TagRelay
+	Provider   string             `json:"provider"   bson:"provider"` // One of the TagRelayProvider* constants.  Empty on records made before there was a choice
 	Name       string             `json:"name"       bson:"name"`     // Tag name sent to the relay, lowercase, without the leading #
 	Value      string             `json:"value"      bson:"value"`    // Normalized tag (ToToken), matching TagFollow.Value
 	ActorURL   string             `json:"actorUrl"   bson:"actorUrl"` // URL of the relay's actor for this tag
@@ -29,6 +36,17 @@ func NewTagRelay() TagRelay {
 		TagRelayID: primitive.NewObjectID(),
 		State:      TagRelayStatePending,
 	}
+}
+
+// ProviderID returns this TagRelay's provider, reading an empty one as tags.pub,
+// the only relay there was before the choice existed
+func (tagRelay TagRelay) ProviderID() string {
+
+	if tagRelay.Provider == "" {
+		return TagRelayProviderTagsPub
+	}
+
+	return tagRelay.Provider
 }
 
 // ID returns the unique identifier for this TagRelay, implementing the data.Object interface

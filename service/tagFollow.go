@@ -187,6 +187,34 @@ func (service *TagFollow) QueueDelivery(session data.Session, document streams.D
 	)
 }
 
+// QueueSubscribeAll asks the queue to subscribe every followed tag at its relays, once per tag
+func (service *TagFollow) QueueSubscribeAll(session data.Session) error {
+
+	const location = "service.TagFollow.QueueSubscribeAll"
+
+	tagFollows, err := service.Query(session, exp.All())
+
+	if err != nil {
+		return derp.Wrap(err, location, "Loading TagFollows")
+	}
+
+	// Many Users follow the same tag, but the relay needs to hear about it once
+	queued := make(map[string]bool)
+
+	for _, tagFollow := range tagFollows {
+
+		if queued[tagFollow.Value] {
+			continue
+		}
+
+		queued[tagFollow.Value] = true
+		service.queueRelayTask(session, TaskSubscribeTagRelay, mapof.Any{"value": tagFollow.Value, "name": tagFollow.Name}, tagFollow.Value)
+	}
+
+	// Ready, set, follow
+	return nil
+}
+
 // queueRelayTask asks the queue to run a relay task once this transaction commits
 func (service *TagFollow) queueRelayTask(session data.Session, name string, args mapof.Any, key string) {
 	args["hostname"] = service.hostname

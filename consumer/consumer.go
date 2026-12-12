@@ -185,6 +185,9 @@ func (consumer Consumer) Run(task queue.Task) queue.Result {
 	case service.TaskUnsubscribeTagRelay:
 		return WithSession(consumer.serverFactory, args, UnsubscribeTagRelay)
 
+	case service.TaskSyncTagRelays:
+		return WithSession(consumer.serverFactory, args, SyncTagRelays)
+
 	case service.TaskBackfillTagFollow:
 		return WithSession(consumer.serverFactory, args, BackfillTagFollow)
 
