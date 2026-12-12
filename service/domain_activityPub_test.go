@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"strings"
 	"testing"
 
 	"github.com/EmissarySocial/emissary/model"
@@ -151,4 +152,23 @@ func TestDomain_GetJSONLD_SharedInbox(t *testing.T) {
 	endpoints := actor.GetMap(vocab.PropertyEndpoints)
 	require.Equal(t, "https://example.com/@application/inbox", endpoints.GetString(vocab.EndpointSharedInbox))
 	require.Equal(t, actor.GetString(vocab.PropertyInbox), endpoints.GetString(vocab.EndpointSharedInbox))
+}
+
+// TestDomain_PublicKeyPEM publishes the domain's key as SPKI, which relays like FediBuzz require
+func TestDomain_PublicKeyPEM(t *testing.T) {
+
+	service, session := newTestDomainService(t, "example.com")
+	service.publish(storeTestDomain(t, session, "example.com"))
+
+	privateKey, err := service.PrivateKey(session)
+	require.NoError(t, err)
+
+	publicKeyPEM, err := service.PublicKeyPEM(session)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(publicKeyPEM, "-----BEGIN PUBLIC KEY-----\n"), publicKeyPEM)
+
+	// Our own signature checks read it back as the same key
+	publicKey, err := sigs.DecodePublicPEM(publicKeyPEM)
+	require.NoError(t, err)
+	require.True(t, privateKey.PublicKey.Equal(publicKey))
 }
