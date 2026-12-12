@@ -9,6 +9,13 @@
 - **Only the database arbitrates between servers.** Use a unique index, an atomic update or upsert, or a lease document, and test with two writers that share only the database; read-then-write and delete-then-insert race.
 - **A restart or config reload reaches one server.** The others keep their stale templates, caches, and settings.
 
+## Values held in memory
+
+- **A cache copies on the way in and never changes a value it has published.** `Domain.publish` stores a copy (`stamped`), so the caller's later edits stay its own, and a Vault is published only as `Sealed()`.
+- **A value read from a cache (`Domain.Cached()`, `Query`, `List`, `Get`) is shared and read-only.** Go cannot enforce this. A write into a map reached through it changes every request, and two at once crash the process (BUG-005928).
+- **A method that hands out a value for editing returns a copy the caller owns,** deep enough for whatever the caller writes (`Connection.Load` returns `Connection.Copy`). A `WritableDomain` is always loaded from the database, never from the cache.
+- **Do not copy on every read.** A deep Domain copy costs about 58 allocations and 10 KB, and templates read the cache many times per page.
+
 ## Where code goes
 
 - **New behavior is a service method; a new pipeline step is the last resort.** Add a step only when the Template author must control where it runs, its arguments, or a GET form. A step's `do:` name is public to external templates, and removing one breaks them with "Unrecognized step type".
@@ -25,8 +32,8 @@
 
 ## Errors and queue tasks name records by ID
 
-- **An error attaches the identifier that finds a record (hostname, DomainID, ClientID, ProviderID, `_id`).** It does not attach the record, a credentialed request, a folder map, a URL that can embed a token, or a bare token. derp-mongo stores errors verbatim as BSON, which ignores `json:"-"`; models with secrets include `config.Domain`, `EncryptionKey`, `OAuthClient`, `Connection`, `Vault`, `Following`, `Identity`, `Import`, `Privilege`, `PushSubscription`, and `User` (BUG-191).
-- **Secrets also leak below the call site.** data-mongo attaches a failed read's criteria, so a lookup by secret, token, or email stores it; `*url.Error` quotes its URL, so pass it through `redact.URLError`; rosetta `schema` field-level errors echo the failing field. Test with [tools/secretcheck](tools/secretcheck/doc.go).
+- **An error attaches the identifier that finds a record (hostname, DomainID, ClientID, ProviderID, `_id`).** It does not attach the record, a credentialed request, a folder map, a URL that can embed a token, or a bare token. derp-mongo stores errors verbatim as BSON, which ignores `json:"-"`; models with secrets include `config.Domain`, `EncryptionKey`, `OAuthClient`, `Connection`, `Vault`, `Following`, `Identity`, `Import`, `JWTKey`, `Privilege`, `PushSubscription`, and `User` (BUG-191).
+- **Secrets also leak below the call site.** data-mongo attaches a failed read's criteria, so a lookup by secret, token, or email stores it; `*url.Error` quotes its URL, so pass it through `redact.URLError`; an SMTP reply and go-simple-mail's parse errors quote the address, so pass them through `redact.Email` (BUG-006096); rosetta `schema` field-level errors echo the failing field. Test with [tools/secretcheck](tools/secretcheck/doc.go).
 - **A queue task contains IDs, not email addresses, names, or tokens.** turbine stores arguments while a task waits and copies permanent failures into `QueueErrors`, which is not purged (BUG-372). `MailingListRemoveMember` is the one exception, because its Follower is soft-deleted first.
 - **`errorHandler` reports a request's path and query parameter names, not their values** ([server.go](server.go), `reportedURL`). Name a credential path parameter `jwt` or `token` or add it to `isCredentialParam`; better, put the credential in a query value, as `/@guest/signin/jwt?token=` does.
 
@@ -51,9 +58,9 @@
 
 ## Redirects to other websites
 
-`tools/customcss` lets a stylesheet load any file on this site, `calcNextURL` allows any `next` on this origin, and an OAuth client without metadata may redirect anywhere on its origin. A GET that redirects where the caller chooses turns each of these into "anywhere". Three routes redirect off-site, deliberately: `GET /.intents/:intent` (to a URL the visitor's home server publishes), a moved User or Stream (`MovedTo`), and `GetHome` (a personalized hostname to its parent). The list is closed:
+`tools/customcss` lets a stylesheet load any file on this site, `calcNextURL` allows any `next` on this origin, and an OAuth client without metadata may redirect anywhere on its origin. A GET that redirects where the caller chooses turns each of these into "anywhere". Four routes redirect off-site, deliberately: `GET /.intents/:intent` (to a URL the visitor's home server publishes), a moved User or Stream (`MovedTo`), `GetHome` (a personalized hostname to its parent), and `GET /register` under WebHook signup (to the owner's saved `signup_url`, BUG-006164). `/register` predates the dot-prefix rule below. The list is closed:
 
-- **Add a fourth only with Ben's say-so, and list it here.**
+- **Add a fifth only with Ben's say-so, and list it here.**
 - **Put it under a dot-prefixed path**, which customcss refuses unless it is in `fileRoutes`.
 - **Do not take the destination from the request** (a query, form value, or header), whatever validates it (BUG-169).
 - **A new dot-prefixed route that serves files needs a `fileRoutes` entry**, or stylesheets cannot load it.

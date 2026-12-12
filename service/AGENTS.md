@@ -13,7 +13,7 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 
 ## Several servers
 
-- **Where two servers can create one record, a unique index decides and the loser reloads the winner.** `idx_OAuthClient_ClientURL`, `idx_Identity_UserID`, `idx_EncryptionKey_OnePerAlgorithm`, `idx_JWT_KeyName_Unique`, `idx_Stream_Token`, `idx_User_Username_Folded`, `idx_User_Primary`, and the relay inbox index. Do not remove one as redundant with the read-before-write check beside it.
+- **Where two servers can create one record, a unique index decides and the loser reloads the winner.** `idx_OAuthClient_ClientURL`, `idx_Identity_UserID`, `idx_EncryptionKey_OnePerAlgorithm`, `idx_JWT_KeyName_Unique`, `idx_Stream_Token`, `idx_User_Username_Folded`, `idx_User_Primary`, `idx_Privilege_RemotePurchase_Unique`, and the relay inbox index. Do not remove one as redundant with the read-before-write check beside it.
 - **The reload after a duplicate key works only outside a transaction,** because inside one the error aborts it.
 - **A send that must happen once is claimed first with one conditional update:** `RedeemOAuthCode`, `ClaimStreamFingerprint`, `ClaimNotificationEmail`, `ClaimSigninLockoutNotice`. A whole-record `Save` of a copy loaded before the claim writes the old value back.
 
@@ -23,13 +23,21 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 - **A fact every page needs is a field on `model.Domain`, kept current by the service that changes it.** Read it from `Cached()`; never query it per request or cache a query per server. Store the record's ID, not a yes/no or a copied name. Keep the field out of `DomainSchema` so no form writes it.
 - **`Domain.Refresh` does not reset the snapshot.** A blank published there makes the next `Save` insert a second Domain.
 - **`bootstrap` writes the Domain and its owner in one transaction through `persist`, and publishes after commit.** Do not merge `persist` into `Save`. The `demo` password is set only under `IsLocalhost()`.
+- **The Domain record's fixed zero `_id` is what lets one server's `bootstrap` win.** The callback rebuilds its record on every attempt, because the driver retries it, and adopts a record another server committed instead of creating a second owner (BUG-004352). The demo's `setup` container bootstraps too, so a first start always has two writers.
 - **The stored hostname has no port, so `Load` and `publish` stamp `SetHost(factory.Host())` on every copy.** A blank configured hostname does not overwrite a stored one (`needsHostnameStamp`).
 - **`Factory` reads the common database, queue, and server email through `serverFactory` on every call.** A captured copy goes stale on a config reload and fails with `client is disconnected` or drops tasks silently.
 - **`Factory.Close` does not close a service the server passed in, or `sseUpdateChannel`.** Those are shared by every domain, and a send on a closed channel panics.
-- **`Connection.Load` clones `Data` and the whole `Vault`.** Callers write into them; `Query`, `QueryAll`, `ActiveByType`, and `AllAsMap` return shared values, so treat those as read-only.
+- **`Connection.Load` returns a `Connection.Copy`, which shares no map or Token with the cache.** Callers write into `Data`; `Query`, `QueryAll`, `ActiveByType`, and `AllAsMap` return shared values, so treat those as read-only.
+- **`stamped` publishes each Connection's Vault through `Sealed()`, so the cache holds only what the database stores.** A secret that was set but never sealed stays with the request that set it.
 - **`Connection.Save` seals the vault after `provider.Connect`,** because Connect can add a secret (Stripe's webhook secret). `MerchantAccount.Save` still seals first.
 - **A value a `show-if` hides is set in the provider's `BeforeSave`,** which runs after the form and before validation (`GeocodeTiles`).
 - **Replacing a lost Stripe webhook secret deletes the old endpoint and cancels its retries,** so it is followed by `ReconcileStripeSubscriptions`, outside a transaction.
+- **A change to `stripeConnectWebhookEvents` reaches existing endpoints only through `RepairStripeConnect` at the next boot,** which updates the endpoint in place and keeps its secret.
+
+## Stripe checkout
+
+- **The webhook reads a Checkout Session from Stripe by ID, never from the event body,** because a test-mode event is unsigned (BUG-003347). The session's `metadata` names its MerchantAccount and Product, and `stripe_loadCheckoutMetadata` checks both against the sending account.
+- **A purchase ID that was granted is never granted again, even after it is revoked** (`LoadByRemotePurchaseIDWithDeleted`). Revoking a Privilege is how an owner ends a purchase, so a replayed return URL must not undo it (BUG-003345).
 
 ## Templates and themes
 
@@ -42,14 +50,20 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 
 - **`Factory.Steranko` sets the only password policy: `BCrypt(12)`, then `Plaintext{}`.** Plaintext first would accept a stored hash typed as the password. Remove it, with `TestSteranko_PlaintextFallback`, when the plaintext migration ships.
 - **`IsSigninLocked` stores the attempt, then counts, through a plain `Factory.Server()` session.** Counting first lets a burst through, and the request's transaction would hide the row from other servers. A refused attempt deletes its own row.
+- **The lockout email is sent by `SigninFailure` on the failure that reaches `signinLockoutThreshold`, not by a refusal.** The Dome blocks one IP after 6 strikes, so a later refusal may never arrive; keep the threshold below that (BUG-004373).
 - **A username, an email, and an unknown login count separately (`user:`, `email:`, `login:`).** One counter would link a private address to a username.
 - **The TTL index `idx_SigninAttempt_Expires` deletes attempts by `expiresAt`.** It reads only a BSON date; `model.SigninAttemptRetention` must outlast `signinLockoutWindow`.
 - **A welcome token is readable by anyone, so it contains no secret or password.** `Validate` checks the invite secret on the form, and the token path calls `ValidateSigned` alone, so a caller without a signed token calls `Validate` first. The User takes the token's `UserID`, so `_id` refuses a replay.
 - **Every token names its domain (`iss` hostname, `aud` DomainID), and `FindKey` refuses any other.** A new token goes through `NewToken` or calls `Stamp`.
+- **A domain's signing keys live in its own database, sealed in each key's Vault with its `masterKey`.** `open` reads a key only through `Decrypt`, so a key that will not open, or a domain with no usable `masterKey`, is an error and never a reason to make another key.
+- **Daily keys expire after `jwtKeyRetention` (31 days: steranko's 30-day cookie, plus the day a key signs).** `load` refuses an expired key before the daily `PurgeJWTKeys` deletes it, and `TestJWT_RetentionCoversTheSessionCookie` pins the pair. A token that never expires signs with the permanent `APIKEY`, which the purge keeps.
+- **The common database's `JWT` collection holds only legacy plaintext keys (BUG-002966).** Two readers use it: `create`, which seals today's legacy key instead of making one beside it, and the `JWT-Upgrade` startup task, which copies the unexpired rest. Both go when the legacy collection is dropped.
 - **Username uniqueness ignores case, because every lookup passes `option.CaseSensitive(false)`.** `SetOwner` compares with `strings.EqualFold`.
 - **A non-owner is not `IsPrimary`, and a new primary clears the others before its own write.** `recordPrimaryUser` keeps `Domain.PrimaryUserID` in step.
 - **`User.Save` normalizes with `UserSchemaForTemplate`.** A stored value that a new or stricter `data.*` format refuses blocks every save of that User, so repair stored values before tightening a format.
 - **`User.GetJSONLD()` stays deterministic.** `ProfileFingerprint` hashes it on every save, and a change sends an Update to every follower (`TestUser_CalcProfileFingerprint`).
+- **Every model with a `userId` field has a step in [user_delete.go](user_delete.go) or an entry in `userDeleteExceptions`.** `TestUser_DeleteReachesEveryUserIDModel` fails otherwise. `User.Delete` and the `MoveUser` task share `DeleteOwnedRecords`; only `deletedUserRecords` is theirs alone, because a moved profile still answers with a redirect.
+- **Deleting a User keeps what the person or the site still needs.** Their Identity loses its `userId` and stays a guest with its Privileges in other Circles, Streams outside the profile lose `attributedTo.userId` and keep the byline, and Mailchimp is never told (MAILING-LISTS.md D14).
 - **The unread-notification email is gated by `NotificationEmailDate`, moved only by `ClaimNotificationEmail`.** No schema declares it.
 
 ## Identity
@@ -70,8 +84,9 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 - **A URL client with no metadata document gets only `profile` and `email`.** `clientUrl` is always canonical from `cimd.ParseClientID`.
 - **An error names a grant by `OAuthUserTokenID`, not the grant,** because a `plain` PKCE challenge is the verifier.
 - **`RedeemCode` is the only place a code is spent.** Failures after it are 500s, so the transaction rolls the redemption back.
-- **A Rule lookup filters on `userId == me`; only evaluation uses `byUserID` (me or zero).** The admin reaches a Domain Rule only through `LoadServerWideByID`.
-- **TAG rules exist only in `model.DocumentMatchKeys`.** A surface built on `ActorMatchKeys` alone ignores hashtag rules.
+- **A reused code deletes its grant (RFC 6749 §4.1.2), so `CodeHash` is never cleared on redemption.** Cleared, a replayed code fails `MatchCode` as unknown and is never recognized as a replay. The revocation holds only inside a transaction, where the losing redemption retries after the winner commits; outside one, the winner's `Save` writes the grant back (BUG-005889).
+- **A Rule lookup filters on `userId == me`; only evaluation uses `byUserID` (me or zero).** The admin edits a Domain Rule only through `LoadServerWideByID`. A User reads one through `Settings.ServerWideRule` and `Settings.RulesWithServerWide`, which are read-only, and sees its Reason but never its Notes.
+- **TAG keys are built only by `model.HashtagMatchKeys`, reached through `DocumentMatchKeys`, `ActivityMatchKeys`, and `Rule.ReceivedDisposition`.** A surface built on `ActorMatchKeys` alone ignores hashtag rules. `ReceivedDisposition` judges content only for someone else's Create, Update, or Announce, so a muted hashtag on a User's own post does not silence reactions to it.
 
 ## Inbound federation
 
@@ -106,7 +121,11 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 - **`Stream.Save` and `Delete` do not send; the `Stream-Outbox` task (`SyncOutbox`) sends after commit.** `outboxAction` compares `isOutbox` with `fingerprint`, and `claimFingerprint` claims every send.
 - **`Stream.JSONLD` stays deterministic,** because the fingerprint hashes it.
 - **`Move` and an import do not send.** `Move` clears `isOutbox` and the fingerprint; an import records the fingerprint (`markFollowersCurrent`).
+- **A profile's feed is `QueryPublicOutbox`, not the profile's children.** Qwertylicious keeps posts inside collections, so only `attributedTo.userId` reaches them; it lists only Streams `anonymous` may view, whoever asks (BUG-005903).
 - **`IsPublished` means `isOutbox`.** Do not gate what a site-only page needs on it; only `applyOutboxState` writes `publishDate`.
+- **An edit is dated by `editDate`, never `updateDate`,** because every save moves `updateDate`, including each reply and like count (BUG-004375).
+- **Only `Stream.save` dates an edit, from `contentFingerprint`.** It hashes what the author wrote on the Stream itself: title, summary, `content.raw`, `iconUrl`, the place's name and address, and start and end dates to the second. Attachments and `data.*` (banners, audio) are not read, so adding a photo is not an edit, and a save makes no extra query. A new authored field goes into `contentFingerprint`, and no step or handler sets `editDate`. The frozen Mastodon edit handler still sets it, which is redundant but harmless.
+- **The content fingerprint is not the outbox `fingerprint`.** That one hashes the JSON-LD and also moves with sharing, reply policy, Template mapping, and hashtag URLs, none of which is an edit. A published Stream with no stored content fingerprint records one and dates nothing.
 - **A Stream's `context` can name a Collection it does not own.** `DeleteContext` checks the Collection's `parentId`, `collectionType`, and `UserID`, not the URL.
 - **A token is checked only when it changes, after `Normalize`.** Add every new top-level route to `reservedStreamTokens` (`TestRoutes_ReservedStreamTokens`).
 - **A User shadows a Stream with the same handle,** so tokens and usernames are checked against each other without case. The WebFinger handle comes only from `ActivityPubUsername`.
@@ -117,6 +136,16 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 - **A startup Stream is public only with both `stateId` and `anonymous`.** `validateStartupStream` checks the role against `AccessRoles`, not `IsValidRole`.
 - **A `content.HTML` transform rewrites only text tokens and ends with `markdown.Sanitize`** (`replace.LinkURLs`). A regex over HTML reaches attribute values (BUG-006022).
 - **Every EditorJS tool offered needs a renderer** in `server/factory_core.go` and `NewContent`; `editorJSToHTML` skips a block it cannot render.
+
+## Search index
+
+- **Every search index write is a queued task, published with `postcommit.Publish` by `QueueIndexUser`, `QueueIndexStream`, `QueueIndexUserStreams`, or `QueueRemove`.** `User.Save`, `Stream.Delete`, the `search-index` and `unpublish` steps, and the Mastodon status handler only queue. The Mastodon delete handler also removes by URL inline, which is redundant but harmless; that package is frozen. Indexing inside the request's transaction slowed every save and was rolled back with it (BUG-004356).
+- **A record names its object (`objectId`), the object's owner (`ownerId`), and its hostname (`sourceDomain`).** Removal goes by `objectId`; `Sync` finds a record by `objectId`, then by URL, so a record stored before these fields is adopted rather than duplicated. v045 fills them in for existing records.
+- **A User is searchable only while public, not deleted, and opted in (`User.IsSearchable`), and a Stream only while its author is.** `User.Save` sets `IsIndexable` to FALSE whenever `IsPublic` is FALSE, and queues `QueueIndexUserStreams` when `IsIndexable` changes. Write `IsIndexable` through `SetBool`, or the change goes unseen.
+- **`Sync` always saves, so `indexDate` proves the object still exists, but announces (`SendSearchResult`) only a new or changed record.** `SearchResult.Update` therefore ignores `Index`, `ReIndexDate`, `IndexDate`, and `Shuffle`, and `Sync` normalizes tags before comparing. A comparison that sees every record as changed re-sends the whole index to every global-search follower on each rebuild.
+- **A rebuild never empties the index first.** Front pages such as Bandwagon's read it while it runs. It walks Users, then Streams, in batches of 100 by `_id`, and then sweeps (`DeleteStale`): records under this hostname with an `indexDate` older than the run's start, less `searchIndexClockSkewSeconds`, and local records under another hostname. A failed batch stops the run before the sweep, because a sweep after a partial walk would delete live records.
+- **Each batch is its own task, at priority 64, and carries the run's progress in its arguments.** One task over the whole site outlasts turbine's eight-minute lock and MongoDB's 60-second transaction limit.
+- **The Domain's `searchIndex` field is the only lock and the only progress report.** `Domain.ClaimSearchIndex` and `SetSearchIndex` write it with one conditional `$set` (`queries.ClaimSearchIndex`, `queries.SetSearchIndex`), never a whole-record save, and publish the result to this server's cache. Another server's cache follows through `WatchDomain`. A run that loses the claim (by `startDate`) stops, and a claim is free once its heartbeat is older than `SearchIndexStaleSeconds`.
 
 ## Attachments
 
@@ -141,4 +170,7 @@ See [README.md](README.md) for what this package is. Repo-wide rules are in [../
 - **Follower:** `Follower.Save` lowercases email addresses; `LoadByActor` does not normalize, so an email caller normalizes first.
 - **Folder:** `Folder.Delete` moves Followings and NewsItems (`MoveByFolder`), and does not call `Following.Delete`, which would unfollow. The last folder cannot be deleted.
 - **Email:** go-simple-mail escapes header values but not names. Guard an optional header line with `{{if}}`, or it renders `<no value>`.
+- **Email:** `ServerEmail.Send` wraps a mail error only through `redactMailError`, never as it arrives. A mail server's refusal and go-simple-mail's header errors quote the address, and derp stores the wrapped error whole, not just its text (BUG-006096).
+- **Email:** `Identity.SendGuestCode` parses an email address before minting a code, because `PostIdentityIdentifier` takes `identifierType` from the form. An address with no `@` would pass through `redact.Email` unchanged.
+- **StreamArchive:** `Create` closes a failed archive before removing it, because an S3 export cache uploads at `Close` and would put the removed file back as a complete archive. A cleanup ignores a file that is already gone (BUG-005905).
 - **Geocoder:** tests pin two known bugs in `mapGoogleSearchResult` and `mapMaptilerAddress`, so a fix fails them.

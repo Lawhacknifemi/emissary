@@ -16,13 +16,17 @@
 			],
 			"scenarios": {
 				"absent": {
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
 					"types": {
 						"confirmation": "unreadable",
 						"description": "unreadable",
 						"groupId": "unreadable",
 						"inboxTemplate": "unreadable",
 						"outboxTemplate": "unreadable",
-						"secret": "unreadable",
+						"secret": "string",
 						"terms1": "unreadable",
 						"terms2": "unreadable",
 						"terms3": "unreadable",
@@ -31,13 +35,17 @@
 					}
 				},
 				"empty": {
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
 					"types": {
 						"confirmation": "unreadable",
 						"description": "unreadable",
 						"groupId": "unreadable",
 						"inboxTemplate": "unreadable",
 						"outboxTemplate": "unreadable",
-						"secret": "unreadable",
+						"secret": "string",
 						"terms1": "unreadable",
 						"terms2": "unreadable",
 						"terms3": "unreadable",
@@ -121,13 +129,17 @@
 			],
 			"scenarios": {
 				"absent": {
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
 					"types": {
 						"confirmation": "unreadable",
 						"description": "unreadable",
 						"groupId": "unreadable",
 						"inboxTemplate": "unreadable",
 						"outboxTemplate": "unreadable",
-						"secret": "unreadable",
+						"secret": "string",
 						"terms1": "unreadable",
 						"terms2": "unreadable",
 						"terms3": "unreadable",
@@ -136,13 +148,17 @@
 					}
 				},
 				"empty": {
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
 					"types": {
 						"confirmation": "unreadable",
 						"description": "unreadable",
 						"groupId": "unreadable",
 						"inboxTemplate": "unreadable",
 						"outboxTemplate": "unreadable",
-						"secret": "unreadable",
+						"secret": "string",
 						"terms1": "unreadable",
 						"terms2": "unreadable",
 						"terms3": "unreadable",
@@ -220,6 +236,12 @@
 			],
 			"scenarios": {
 				"absent": {
+					"error": "tests.editRegistration: Validating registration data",
+					"root": ": stripe_portal_url: Required property is missing",
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
 					"types": {
 						"stripe_portal_url": "unreadable",
 						"stripe_pricing_table": "unreadable",
@@ -229,18 +251,31 @@
 					}
 				},
 				"empty": {
-					"error": "schema.Schema.SetURLValues: Setting value",
-					"root": "varies with map order",
-					"orderDependent": true
+					"error": "tests.editRegistration: Setting values",
+					"root": ": stripe_portal_url: Value is required",
+					"types": {
+						"stripe_portal_url": "unreadable",
+						"stripe_pricing_table": "unreadable",
+						"stripe_publishable_key": "unreadable",
+						"stripe_restricted_key": "unreadable",
+						"stripe_webhook_secret": "unreadable"
+					}
 				},
 				"hostile": {
-					"error": "schema.Schema.SetURLValues: Setting value",
-					"root": "varies with map order",
-					"orderDependent": true
+					"error": "tests.editRegistration: Setting values",
+					"root": ": stripe_portal_url: Value must have a valid protocol scheme (http or https only)",
+					"types": {
+						"stripe_portal_url": "unreadable",
+						"stripe_pricing_table": "unreadable",
+						"stripe_publishable_key": "unreadable",
+						"stripe_restricted_key": "unreadable",
+						"stripe_webhook_secret": "unreadable"
+					}
 				},
 				"typical": {
 					"changes": {
 						"": "removed",
+						"secret": "string (generated secret)",
 						"stripe_portal_url": "string https://example.com/stripe_portal_url",
 						"stripe_pricing_table": "string prctbl_aaaaaaaaaaaaaaaaaaaaaaaa",
 						"stripe_publishable_key": "string pk_live_a",
@@ -265,21 +300,35 @@
 			],
 			"scenarios": {
 				"absent": {
+					"error": "tests.editRegistration: Validating registration data",
+					"root": ": signup_url: Required property is missing",
+					"changes": {
+						"": "removed",
+						"secret": "string (generated secret)"
+					},
+					"types": {
+						"portal_url": "unreadable",
+						"secret": "string",
+						"signup_url": "unreadable"
+					}
+				},
+				"empty": {
+					"error": "tests.editRegistration: Setting values",
+					"root": ": secret: Value is required",
 					"types": {
 						"portal_url": "unreadable",
 						"secret": "unreadable",
 						"signup_url": "unreadable"
 					}
 				},
-				"empty": {
-					"error": "schema.Schema.SetURLValues: Setting value",
-					"root": "varies with map order",
-					"orderDependent": true
-				},
 				"hostile": {
-					"error": "schema.Schema.SetURLValues: Setting value",
-					"root": "varies with map order",
-					"orderDependent": true
+					"error": "tests.editRegistration: Setting values",
+					"root": ": portal_url: Value must have a valid protocol scheme (http or https only)",
+					"types": {
+						"portal_url": "unreadable",
+						"secret": "unreadable",
+						"signup_url": "unreadable"
+					}
 				},
 				"typical": {
 					"changes": {
@@ -631,12 +680,14 @@
 				}
 			}
 		},
-		"template:admin-rules/add/0:as-modal.SubSteps/0:edit": {
+		"template:admin-rules/edit-actor/0:as-modal.SubSteps/1:edit": {
 			"fields": [
-				"action (select, schema.String)",
+				"action (radio-button-group-horizontal, schema.String)",
 				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
+				"summary (textarea, schema.String)",
 				"trigger (text, schema.String)",
-				"type (select, schema.String)"
+				"type (hidden, schema.String)"
 			],
 			"scenarios": {
 				"absent": {
@@ -646,26 +697,32 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
 				},
 				"empty": {
 					"error": "form.Form.SetURLValues: Unable to set form values",
-					"root": ": Type: Value is required",
+					"root": ": type: Value is required",
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
 				},
 				"hostile": {
 					"error": "form.Form.SetURLValues: Unable to set form values",
-					"root": ": Type: Must be one of the specified values",
+					"root": ": type: Must be one of the specified values",
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
@@ -673,24 +730,30 @@
 				"typical": {
 					"changes": {
 						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
+						"summary": "string Sample summary",
 						"trigger": "string Sample trigger",
 						"type": "string DOMAIN"
 					},
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
 				}
 			}
 		},
-		"template:admin-rules/edit/0:as-modal.SubSteps/0:edit": {
+		"template:admin-rules/edit-domain/0:as-modal.SubSteps/1:edit": {
 			"fields": [
-				"action (select, schema.String)",
+				"action (radio-button-group-horizontal, schema.String)",
 				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
+				"summary (textarea, schema.String)",
 				"trigger (text, schema.String)",
-				"type (select, schema.String)"
+				"type (hidden, schema.String)"
 			],
 			"scenarios": {
 				"absent": {
@@ -700,26 +763,32 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
 				},
 				"empty": {
 					"error": "form.Form.SetURLValues: Unable to set form values",
-					"root": ": Type: Value is required",
+					"root": ": type: Value is required",
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
 				},
 				"hostile": {
 					"error": "form.Form.SetURLValues: Unable to set form values",
-					"root": ": Type: Must be one of the specified values",
+					"root": ": type: Must be one of the specified values",
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
@@ -727,12 +796,82 @@
 				"typical": {
 					"changes": {
 						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
+						"summary": "string Sample summary",
 						"trigger": "string Sample trigger",
 						"type": "string DOMAIN"
 					},
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
+						"trigger": "string",
+						"type": "string"
+					}
+				}
+			}
+		},
+		"template:admin-rules/edit-tag/0:as-modal.SubSteps/1:edit": {
+			"fields": [
+				"action (radio-button-group-horizontal, schema.String)",
+				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
+				"summary (textarea, schema.String)",
+				"trigger (text, schema.String)",
+				"type (hidden, schema.String)"
+			],
+			"scenarios": {
+				"absent": {
+					"changes": {
+						"action": "string "
+					},
+					"types": {
+						"action": "string",
+						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
+						"trigger": "string",
+						"type": "string"
+					}
+				},
+				"empty": {
+					"error": "form.Form.SetURLValues: Unable to set form values",
+					"root": ": type: Value is required",
+					"types": {
+						"action": "string",
+						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
+						"trigger": "string",
+						"type": "string"
+					}
+				},
+				"hostile": {
+					"error": "form.Form.SetURLValues: Unable to set form values",
+					"root": ": type: Must be one of the specified values",
+					"types": {
+						"action": "string",
+						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
+						"trigger": "string",
+						"type": "string"
+					}
+				},
+				"typical": {
+					"changes": {
+						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
+						"summary": "string Sample summary",
+						"trigger": "string Sample trigger",
+						"type": "string DOMAIN"
+					},
+					"types": {
+						"action": "string",
+						"label": "string",
+						"reasonCode": "string",
+						"summary": "string",
 						"trigger": "string",
 						"type": "string"
 					}
@@ -4649,42 +4788,6 @@
 				}
 			}
 		},
-		"template:user-outbox/edit-template/0:as-modal.SubSteps/0:edit-template": {
-			"fields": [
-				"inboxTemplate (edit-template, schema.String)",
-				"outboxTemplate (edit-template, schema.String)"
-			],
-			"scenarios": {
-				"absent": {
-					"types": {
-						"inboxTemplate": "string",
-						"outboxTemplate": "string"
-					}
-				},
-				"empty": {
-					"types": {
-						"inboxTemplate": "string",
-						"outboxTemplate": "string"
-					}
-				},
-				"hostile": {
-					"types": {
-						"inboxTemplate": "string",
-						"outboxTemplate": "string"
-					}
-				},
-				"typical": {
-					"changes": {
-						"inboxTemplate": "string user-inbox",
-						"outboxTemplate": "string user-outbox"
-					},
-					"types": {
-						"inboxTemplate": "string",
-						"outboxTemplate": "string"
-					}
-				}
-			}
-		},
 		"template:user-outbox/edit/0:as-modal.SubSteps/0:edit": {
 			"fields": [
 				"displayName (text, schema.String)",
@@ -6765,8 +6868,9 @@
 		},
 		"template:user-settings/rule-edit-actor/0:with-rule.SubSteps@with-rule/1:edit": {
 			"fields": [
-				"action (select, schema.String)",
+				"action (radio-button-group-horizontal, schema.String)",
 				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
 				"summary (textarea, schema.String)",
 				"trigger (text, schema.String)",
 				"type (hidden, schema.String)"
@@ -6779,6 +6883,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6790,6 +6895,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6801,6 +6907,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6809,6 +6916,7 @@
 				"typical": {
 					"changes": {
 						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
 						"summary": "string Sample summary",
 						"trigger": "string Sample trigger",
 						"type": "string DOMAIN"
@@ -6816,6 +6924,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6825,8 +6934,9 @@
 		},
 		"template:user-settings/rule-edit-domain/0:with-rule.SubSteps@with-rule/1:edit": {
 			"fields": [
-				"action (select, schema.String)",
+				"action (radio-button-group-horizontal, schema.String)",
 				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
 				"summary (textarea, schema.String)",
 				"trigger (text, schema.String)",
 				"type (hidden, schema.String)"
@@ -6839,6 +6949,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6850,6 +6961,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6861,6 +6973,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6869,6 +6982,7 @@
 				"typical": {
 					"changes": {
 						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
 						"summary": "string Sample summary",
 						"trigger": "string Sample trigger",
 						"type": "string DOMAIN"
@@ -6876,6 +6990,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6885,8 +7000,9 @@
 		},
 		"template:user-settings/rule-edit-tag/0:with-rule.SubSteps@with-rule/1:edit": {
 			"fields": [
-				"action (select, schema.String)",
+				"action (radio-button-group-horizontal, schema.String)",
 				"label (text, schema.String)",
+				"reasonCode (select, schema.String)",
 				"summary (textarea, schema.String)",
 				"trigger (text, schema.String)",
 				"type (hidden, schema.String)"
@@ -6899,6 +7015,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6910,6 +7027,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6921,6 +7039,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"
@@ -6929,6 +7048,7 @@
 				"typical": {
 					"changes": {
 						"action": "string BLOCK",
+						"reasonCode": "string Sample reasonCode",
 						"summary": "string Sample summary",
 						"trigger": "string Sample trigger",
 						"type": "string DOMAIN"
@@ -6936,6 +7056,7 @@
 					"types": {
 						"action": "string",
 						"label": "string",
+						"reasonCode": "string",
 						"summary": "string",
 						"trigger": "string",
 						"type": "string"

@@ -33,10 +33,12 @@ Extend each test's reach rather than working around it.
 - **`hx-swap`, `hx-target`, and `hx-push-url` inherit.** A container with `hx-swap="none"`, such as a sort form, makes every boosted link inside it fetch and discard the response. Add `hx-disinherit="hx-swap hx-push-url"` to the container.
 - **htmx reads `elt.name`, so a form-associated custom element without a `name` property is dropped.** Put the name on a real input inside it.
 - **A lazy-list placeholder uses `hx-trigger="load"` and `class="reveal-after-delay"`, not a hyperscript `init`.** Hyperscript runs no `init` until every hyperscript script has downloaded (BUG-006084).
+- **An admin list puts `intersect once` on each page's own `<tbody>`, not on an empty sentinel after it.** The next page loads as soon as the current one scrolls into view, one page ahead of the reader, so the first view requests two pages on purpose (`admin-users`, `admin-groups`, `admin-rules`).
 - **A scroll sentinel uses `intersect once`, not `revealed`.** `revealed` re-checks only on a window scroll, and `main` is the scroller on `.app` pages and in Qwertylicious. `revealed` also fires at once on a `display:none` element (BUG-006056).
 - **A page opens at most one `sse-connect`.** Each EventSource takes one of the browser's six HTTP/1.1 connections per host, so extra streams across tabs starve htmx and fragment loads hang.
 - **`turboclick` on a container is intentional.** It clicks the element pressed, not the `.turboclick` ancestor. Keep its `.folder-handle` bail for drag handles and its left-button, no-modifier test.
 - **Do not put `turboclick` on a link that leaves a page whose editor saves on `blur`.** It clicks on mousedown, before focus moves, so navigation starts before the save.
+- **A search box triggers on `input delay:`, not `keyup throttle:`.** htmx 1.9 throttle sends the first keystroke and drops the rest of its window with no trailing request, so results lag the typed text. Add `hx-sync="this:replace"` so a slow earlier search cannot land last.
 - **A click on an icon inside a button targets the icon.** Test with `event.target.closest(…)`, limited to the behavior's own element.
 
 ## Hyperscript
@@ -44,24 +46,33 @@ Extend each test's reach rather than working around it.
 - **An unset `:var` is `undefined`, and `is nil` compares only against `null`.** Use `exists`, `does not exist`, or `no`.
 - **A behavior that declares parameters is installed with parentheses, even empty ones: `install select()`.** Without them it throws before its first line.
 - **A behavior builds elements with `make` and sets properties or `textContent`, not an HTML string through `put`.** `colorpicker._hs` still interpolates, which is safe only while every colorpicker uses `Format: "color"`.
+- **Navigate with `set window.location to my @data-href`, never `go to url`.** Its URL is a naked string that ends at the first space, which a valid URL may contain, and html/template filters `data-href` as a URL (`TestTemplates_NoGoToURL`).
 - **Under jsdom, `on load` does not fire and `install` does not run `init`.** Run a trivial control handler first, and dispatch a custom event in place of `load`.
 
 ## Remote and user values
 
-- **No remote or user-edited value goes into a `script` attribute or `hx-vals`.** The browser decodes the HTML escaping before hyperscript or htmx's JSON parser reads it, so a quote injects code (BUG-299). Use a `data-` attribute read with `@data-…`, or a `urlquery` link parameter; `TestTemplates_NoFederatedValueInHxVals` checks the federated folders.
+- **Hyperscript source holds only local values: IDs, indexes, booleans, and a `token`-format slug.** The browser decodes HTML escaping before hyperscript parses a `script` attribute or inline block, and quoting does not help: a quote ends a string, a space ends a naked string, and `${…}`, `<…/>`, `#id`, and `.class` are code (BUG-299). Pass anything else in a `data-` attribute read with `my @data-…`; `TestTemplates_OnlyLocalValuesInHyperscript` lists the allowed expressions.
+- **No remote or user-edited value goes into `hx-vals`.** htmx parses it as JSON after the browser decodes the escaping. Use a `urlquery` link parameter; `TestTemplates_NoFederatedValueInHxVals` checks the federated folders.
 - **A `<select>` whose options come from data uses the `select` behavior (`data-options`, `data-value`, `data-prefix`), not `{{range}}`.** The minifier deletes actions inside `<select>`.
 - **Every `target="_blank"` has `rel="noopener noreferrer"`, appended to any existing `rel`.** `rel="me"` in `user-outbox/sidebar.html` is the rel-me identity claim.
 - **An email body reads only values Go always supplies.** A missing key passed to a typed helper such as `htmlMinimal` stops the render, and the send is not retried (BUG-372). Wrap optional parts in `{{with}}`.
 
 ## Outbox and Profile
 
-- **Every outbox lists `base-outbox` in its own `extends`.** It supplies the Profile tabs and three actions that Go links to (`follow-email-sent`, `follower-confirm`, `follower-unsubscribe`), which otherwise answer 400. `missingProfileTabs` reports a gap on load but does not halt.
+- **Every outbox lists `base-outbox` in its own `extends`.** It supplies the Profile tabs and four actions that Go or WebFinger links to (`feed`, `follow-email-sent`, `follower-confirm`, `follower-unsubscribe`), which otherwise answer 400 (BUG-005903). `missingProfileTabs` reports a gap on load but does not halt.
 - **Do not ship a package that names `base-outbox` before the Emissary release that defines it.** An unknown `extends` halts first boot.
 - **The Follow modal belongs in `base-outbox`, not `base-intent`.** Stream templates extend `base-intent` and lack the Outbox builder methods its views call.
 - **Customize Profile through the outbox, not by reusing the ID `user-settings`.** The last definition of an ID wins for every user on the server.
 - **A Profile tab is an `hx-get` into `#profile-settings` with `hx-push-url="false"`, and neither sets `hx-swap`.** An explicit swap turns off the inherited view transition, and a pushed URL reloads as a bare fragment.
 - **`settings-general` switches on `?tab=`, so a tab bar highlights by `?tab=`, not `.IsAction`.** The tab bar's names and the switch's cases must agree; an outbox that overrides the action repeats the stock cases.
 - **An outbox's schema adds only its `data` String rules to profile validation.** Other fields keep `UserSchema`'s rules, and an invalid value is dropped and logged, not refused.
+
+## Hashtags
+
+- **A `tagUrl` names a page that the template's own theme creates, or stays blank.** Blank extracts hashtags without linking them; a page no theme creates sends every hashtag to a 404 (BUG-004382). Core templates are blank, because the default theme has no search page.
+- **A child cannot blank an inherited `tagUrl`.** `Template.Inherit` fills a blank value from the parent, so an outbox that extends `user-outbox` sets its own.
+- **A post's links come from the post's Template, and a profile's from its outbox Template through `User.TagURL`.** A post Template that every theme uses, such as `outbox-message`, can name no page.
+- **A changed `tagUrl` does not reach stored post HTML.** `Linkify` skips a `#tag` already inside a link, so a stored link changes only when its HTML is rebuilt from the source, as `edit-content` does. Index all users refreshes each profile's copy.
 
 ## Outbox states
 
@@ -70,11 +81,19 @@ Extend each test's reach rather than working around it.
 - **A state that `anonymous` may view is a published state.** A page that is on the site but not sent has no flag and `.IsPublished` false, so do not gate what it needs on `.IsPublished`.
 - **Editing a flag moves no existing Stream** until its state next changes.
 
+## Phone layout
+
+- **Choose a phone layout by width, with `mobile-hide` and `mobile-show` (below 640px), never `.IsMobile` or `.IsDesktop`.** A User-Agent check gives iPad Safari and "Request desktop site" the desktop layout on a small screen, and `VaryHTML` does not list User-Agent (BUG-003219).
+- **The four helpers in `theme-global/stylesheet/10-responsive.css` carry `!important`.** An id rule such as `#menu-bar a` sets `display` and would otherwise show what they hide.
+- **A section with a sidebar menu also has a `mobile` action that draws that menu as a full page.** Every page in the section renders its sidebar with `mobile-hide` and a back arrow to `mobile` with `mobile-show`, and each theme's phone navigation opens the `mobile` page first. Newsfeed, Notifications, Settings, and Server Admin follow it; Conversations does the same inside its own app.
+- **A Profile is the exception: on a phone it hides its sidebar and draws `mobile-header` above the posts instead of a menu page.** The header carries no microformat classes (`p-name`, `u-photo`, `u-url`), because the hidden sidebar stays in the page and already carries them, and a second copy would give the h-card two names.
+
 ## Resources and bundles
 
 - **`theme-global/resources/` keeps legacy folders on purpose.** Database-stored themes cannot be scanned. A theme that loads a legacy hyperscript cannot parse the shared bundle, so every behavior stops installing.
 - **A bundle whose markup contract changes gets a new folder.** Resources are cached for 30 days without an `ETag`; `TestEmbeddedTemplates_LoadVersionedCamperJS` refuses `resources/camperjs/`.
 - **Raise the shared `?v=` in each theme's `includes-head.html` and `includes-foot.html` when anything under `theme-global/stylesheet`, `javascript`, or `hyperscript` changes.** The bundles are cached for an hour, and a rolling deploy mixes versions. Themes in other repositories have their own number.
 - **Vendored editors make their own requests.** EasyMDE fetches FontAwesome unless `autoDownloadFontAwesome: false`.
-- **`stream-article-editorjs` registers the color picker as `ColorPickerKeepingBreaks`.** It adds `br` to the paste rules; the plain picker drops pasted line breaks (BUG-326). EditorJS loads at `@latest`.
+- **`stream-article-editorjs` registers the color picker as `ColorPickerKeepingBreaks`.** It adds `br` to the paste rules; the plain picker drops pasted line breaks (BUG-326).
+- **EditorJS and its tools load from `theme-global/resources/editorjs-<core version>/`, never from a CDN.** A `@latest` tool once changed the saved list format under the server's renderer (BUG-005910). A changed file gets a new name, since resources are cached for 30 days, and the folder's README records each version.
 - **An EditorJS article seeds one empty paragraph and sets `placeholder`.** Do not seed the hint as text, because it would be published.

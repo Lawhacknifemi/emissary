@@ -2,6 +2,7 @@ package service
 
 import (
 	"iter"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,6 @@ import (
 	"github.com/benpate/rosetta/convert"
 	"github.com/benpate/rosetta/first"
 	"github.com/benpate/rosetta/html"
-	"github.com/benpate/rosetta/iterator"
 	"github.com/benpate/rosetta/schema"
 	"github.com/benpate/rosetta/schema/format"
 	"github.com/benpate/rosetta/slice"
@@ -35,31 +35,47 @@ import (
 
 // User manages all interactions with the User collection
 type User struct {
-	activityService       *ActivityStream
-	annotationService     *Annotation
-	attachmentService     *Attachment
-	connectionService     *Connection
-	emailService          *DomainEmail
-	domainService         *Domain
-	folderService         *Folder
-	followerService       *Follower
-	followingService      *Following
-	jwtService            *JWT
-	keyService            *EncryptionKey
-	newsFeedService       *NewsFeed
-	outboxService         *Outbox
-	outbox2Service        *Outbox2
-	responseService       *Response
-	ruleService           *Rule
-	searchResultService   *SearchResult
-	searchTagService      *SearchTag
-	steranko              func(data.Session) *steranko.Steranko
-	streamService         *Stream
-	userConnectionService *UserConnection
-	templateService       *Template
-	queue                 *queue.Queue
-	sseUpdateChannel      chan<- realtime.Message
-	host                  string
+	activityService         *ActivityStream
+	annotationService       *Annotation
+	attachmentService       *Attachment
+	bookmarkService         *Bookmark
+	circleService           *Circle
+	collectionService       *Collection
+	connectionService       *Connection
+	emailService            *DomainEmail
+	domainService           *Domain
+	folderService           *Folder
+	followerService         *Follower
+	followingService        *Following
+	identityService         *Identity
+	importService           *Import
+	inboxService            *Inbox
+	jwtService              *JWT
+	keyService              *EncryptionKey
+	keyPackageService       *KeyPackage
+	merchantAccountService  *MerchantAccount
+	newsFeedService         *NewsFeed
+	notificationService     *Notification
+	oauthUserTokenService   *OAuthUserToken
+	objectService           *Object
+	outboxService           *Outbox
+	outbox2Service          *Outbox2
+	privilegeService        *Privilege
+	productService          *Product
+	pushSubscriptionService *PushSubscription
+	responseService         *Response
+	ruleService             *Rule
+	ruleSuppressionService  *RuleSuppression
+	searchResultService     *SearchResult
+	searchTagService        *SearchTag
+	steranko                func(data.Session) *steranko.Steranko
+	streamService           *Stream
+	userConnectionService   *UserConnection
+	templateService         *Template
+	queue                   *queue.Queue
+	sseUpdateChannel        chan<- realtime.Message
+	host                    string
+	hostname                string
 }
 
 // NewUser returns a fully populated User service
@@ -77,19 +93,34 @@ func (service *User) Refresh(factory *Factory) {
 	service.activityService = factory.ActivityStream()
 	service.annotationService = factory.Annotation()
 	service.attachmentService = factory.Attachment()
+	service.bookmarkService = factory.Bookmark()
+	service.circleService = factory.Circle()
+	service.collectionService = factory.Collection()
 	service.connectionService = factory.Connection()
 	service.domainService = factory.Domain()
 	service.emailService = factory.Email()
 	service.folderService = factory.Folder()
 	service.followerService = factory.Follower()
 	service.followingService = factory.Following()
+	service.identityService = factory.Identity()
+	service.importService = factory.Import()
+	service.inboxService = factory.Inbox()
 	service.jwtService = factory.JWT()
+	service.keyPackageService = factory.KeyPackage()
+	service.merchantAccountService = factory.MerchantAccount()
 	service.newsFeedService = factory.NewsFeed()
+	service.notificationService = factory.Notification()
 	service.keyService = factory.EncryptionKey()
+	service.oauthUserTokenService = factory.OAuthUserToken()
+	service.objectService = factory.Object()
 	service.outboxService = factory.Outbox()
 	service.outbox2Service = factory.Outbox2()
+	service.privilegeService = factory.Privilege()
+	service.productService = factory.Product()
+	service.pushSubscriptionService = factory.PushSubscription()
 	service.responseService = factory.Response()
 	service.ruleService = factory.Rule()
+	service.ruleSuppressionService = factory.RuleSuppression()
 	service.searchResultService = factory.SearchResult()
 	service.steranko = factory.Steranko
 	service.streamService = factory.Stream()
@@ -99,6 +130,7 @@ func (service *User) Refresh(factory *Factory) {
 	service.queue = factory.Queue()
 
 	service.host = factory.Host()
+	service.hostname = factory.Hostname()
 
 }
 
@@ -196,21 +228,21 @@ func (service *User) Save(session data.Session, user *model.User, note string) e
 		}
 	}
 
+	// RULE: Set DEFAULT inbox/outbox values based on the Theme
+	theme := service.domainService.Theme()
+
+	if user.InboxTemplate == "" {
+		user.InboxTemplate = theme.DefaultInbox
+	}
+
+	if user.OutboxTemplate == "" {
+		user.OutboxTemplate = theme.DefaultOutbox
+	}
+
 	isNew := user.IsNew()
 
 	// Special steps to take on initial creation
 	if isNew {
-
-		// RULE: Set DEFAULT inbox/outbox values based on the Theme
-		theme := service.domainService.Theme()
-
-		if user.InboxTemplate == "" {
-			user.InboxTemplate = theme.DefaultInbox
-		}
-
-		if user.OutboxTemplate == "" {
-			user.OutboxTemplate = theme.DefaultOutbox
-		}
 
 		// RULE: If the username is empty, then try to automatically generate one
 		if err := service.CalcNewUsername(session, user); err != nil {
@@ -250,6 +282,11 @@ func (service *User) Save(session data.Session, user *model.User, note string) e
 	// Guarantee that the (normalized) username is unique, and fits formatting rules.
 	if err := service.ValidateUsername(session, user.UserID, user.Username); err != nil {
 		return derp.Wrap(err, location, "Username is invalid", user.UserID)
+	}
+
+	// RULE: A hidden profile is never indexed, so turning off isPublic turns off isIndexable too
+	if !user.IsPublic {
+		user.IsIndexable.Set(false)
 	}
 
 	// RULE: A hidden profile cannot be bridged to Bluesky
@@ -330,100 +367,17 @@ func (service *User) Save(session data.Session, user *model.User, note string) e
 		return derp.Wrap(err, location, "Recording the primary user", user.UserID)
 	}
 
+	// RULE: Index the User after the commit, and their Streams too when their opt-out changes
+	service.searchResultService.QueueIndexUser(session, user.UserID)
+
+	if user.IsIndexable.IsChanged() {
+		service.searchResultService.QueueIndexUserStreams(session, user.UserID)
+	}
+
 	// Notify SSE clients that this User has been updated
 	service.sseUpdateChannel <- realtime.NewMessage_Updated(user.UserID)
 
 	// Success!
-	return nil
-}
-
-// Delete removes a User from the database (virtual delete), along with all of their related records
-func (service *User) Delete(session data.Session, user *model.User, note string) error {
-
-	const location = "service.User.Delete"
-
-	// Delete related Annotations, which hold the User's private notes
-	if err := service.annotationService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's annotations", user.UserID)
-	}
-
-	// Delete related Folders
-	if err := service.folderService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's folders", user.UserID, note)
-	}
-
-	// Delete related Followers
-	if err := service.followerService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's followers", user.UserID, note)
-	}
-
-	// Delete related Following
-	if err := service.followingService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's following", user.UserID, note)
-	}
-
-	// TODO: Delete related mentions
-
-	// Delete related Encryption Keys messages
-	if err := service.keyService.DeleteByParentID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's encryption keys", user.UserID, note)
-	}
-
-	// Delete related NewsFeed messages
-	if err := service.newsFeedService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's inbox messages", user.UserID, note)
-	}
-
-	// Delete related Outbox messages
-	if err := service.outboxService.DeleteByParentID(session, model.FollowerTypeUser, user.UserID); err != nil {
-		return derp.Wrap(err, location, "Deleting User's outbox messages", user.UserID, note)
-	}
-
-	// Delete related Outbox2 activities.  No Stream sends a Delete for a deleted User either way:
-	// the outbox task ends quietly when it cannot load the Stream's author.
-	if err := service.outbox2Service.DeleteByActor(session, model.ActorTypeUser, user.UserID); err != nil {
-		return derp.Wrap(err, location, "Deleting User's Outbox2 activities", user.UserID, note)
-	}
-
-	// Delete related Responses
-	if err := service.responseService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's responses", user.UserID, note)
-	}
-
-	// Delete related Rules
-	if err := service.ruleService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's rules", user.UserID, note)
-	}
-
-	// RULE: Remove this User from the search index.  Keyed by ProfileURL, which is what
-	// SearchResult() indexes them under -- the index holds no ID that a User can name.
-	if err := service.searchResultService.DeleteByURL(session, user.ProfileURL); err != nil {
-		return derp.Wrap(err, location, "Deleting User's search result", user.UserID, note)
-	}
-
-	// Delete related Streams
-	if err := service.streamService.DeleteByParent(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's streams", user.UserID, note)
-	}
-
-	// Delete related connections to external services.  This removes what Emissary installed
-	// at each service and erases the credential, but never touches the account itself -- see
-	// MAILING-LISTS.md D14 for why a deleted User must not unsubscribe their own followers.
-	if err := service.userConnectionService.DeleteByUserID(session, user.UserID, "Deleted with owner"); err != nil {
-		return derp.Wrap(err, location, "Deleting User's external connections", user.UserID, note)
-	}
-
-	// Delete the User from the database
-	if err := service.collection(session).Delete(user, note); err != nil {
-		return derp.Wrap(err, location, "Deleting User", user.UserID, note)
-	}
-
-	// RULE: Deleting the primary user leaves the domain without one
-	if err := service.recordPrimaryUser(session, user); err != nil {
-		return derp.Wrap(err, location, "Recording the primary user", user.UserID)
-	}
-
-	// Farewell, sweet prince
 	return nil
 }
 
@@ -512,7 +466,7 @@ func (service *User) ListOwners(session data.Session) (data.Iterator, error) {
 // ListOwnersAsSlice returns a slice of UserSummaries for all Users who are marked as owners
 func (service *User) ListOwnersAsSlice(session data.Session) []model.UserSummary {
 	it, _ := service.ListOwners(session)
-	return iterator.Slice(it, model.NewUserSummary)
+	return slices.Collect(RangeFunc(it, model.NewUserSummary))
 }
 
 // ListByIdentities returns all users that appear in the list of identities
@@ -1118,34 +1072,57 @@ func (service *User) CalculateTags(session data.Session, user *model.User) {
 	user.Hashtags = hashtagNames
 }
 
+// RefreshTagURL copies the tag URL from the User's outbox Template onto the User, and returns TRUE
+// if it changed. User.Save does the same, so a TRUE result means the User needs saving.
+func (service *User) RefreshTagURL(user *model.User) bool {
+
+	const location = "service.User.RefreshTagURL"
+
+	// Load the Template (to get TagURL)
+	template, err := service.templateService.Load(user.OutboxTemplate)
+
+	if err != nil {
+		derp.Report(derp.Wrap(err, location, "Loading template", user.OutboxTemplate))
+		return false
+	}
+
+	// RULE: Nothing changes when the User already matches its Template
+	if user.TagURL == template.TagURL {
+		return false
+	}
+
+	user.TagURL = template.TagURL
+	return true
+}
+
 /******************************************
  * SearchResulter Interface
  ******************************************/
 
-// SearchResult returns the search index entry for the provided User: a live record for
-// public+indexable Users, or a delete marker for everyone else.
+// SearchResult returns the search index entry for the provided User: a live record for a
+// searchable User, or a delete marker for everyone else.
 func (service *User) SearchResult(user *model.User) model.SearchResult {
 
 	result := model.NewSearchResult()
+	result.URL = user.ProfileURL
+	result.Local = true
+	result.SourceDomain = service.hostname
+	result.ObjectID = user.UserID
+	result.OwnerID = user.UserID
 
-	if user.IsPublic && user.IsIndexable {
-
-		result.Type = "Person"
-		result.Name = user.DisplayName
-		result.AttributedTo = "@" + user.Username
-		result.Summary = user.StatusMessage
-		result.URL = user.ProfileURL
-		result.IconURL = user.ActivityPubIconURL()
-		result.Tags = user.Hashtags
-		result.Text = user.DisplayName + " " + user.Username + " " + strings.Join(user.Hashtags, " ")
-		result.Local = true
-
+	// RULE: Only a public User who allows indexing is searchable
+	if !user.IsSearchable() {
+		result.DeleteDate = time.Now().Unix()
 		return result
 	}
 
-	result.URL = user.ProfileURL
-	result.DeleteDate = time.Now().Unix()
+	result.Type = "Person"
+	result.Name = user.DisplayName
+	result.AttributedTo = "@" + user.Username
+	result.Summary = user.StatusMessage
+	result.IconURL = user.ActivityPubIconURL()
+	result.Tags = user.Hashtags
+	result.Text = user.DisplayName + " " + user.Username + " " + strings.Join(user.Hashtags, " ")
 
 	return result
-
 }

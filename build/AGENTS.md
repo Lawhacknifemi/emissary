@@ -16,6 +16,7 @@ Builders wrap model objects for templates; steps here are the execute side of th
 - **`require-password` with `method: post` checks the posted `confirm_password` and draws no dialog;** without `method` it draws its dialog on every GET.
 - **An `include` cycle is refused at Template load (`includeCycles`); an unknown action name fails only at request time.**
 - **`defaultViewFiles` writes each view's default file at load.** Do not give an include its own action ID at run time: `reachedThroughInclude` reads the running action, and many steps type-assert the concrete builder.
+- **An admin Template with `model: Domain` loses the URL's object ID** (`buildAdmin_GetBuilder`), so its `with-*` steps name the record in the query: `with-follower` reads `?followerId=`, and on an admin route loads only search index subscribers (BUG-004385).
 - **A `with-*` step hands its sub-steps a different builder, and `.View` keeps it.** Close it before rendering a page written for another builder. A new `with-*` step needs a row in `withStepBuilders` ([builderDots_test.go](builderDots_test.go)).
 - **[navigation.go](navigation.go) owns `redirect-to` vs. `forward-to`.** Templates do not branch on `.IsPartialRequest`; see the root [AGENTS.md](../AGENTS.md) and [README.md](README.md#navigation-redirect-to-vs-forward-to).
 - **Per-widget behavior goes in the widget's `saveSteps`, not a Go step.** The `widget` action is shared by every widget type.
@@ -49,10 +50,11 @@ Builders wrap model objects for templates; steps here are the execute side of th
 - **A page that acts on an account loads it with `ActivityStreamActor`.** A block or mute hides the actor from `ActivityStream`. Do not use it to show the account's posts.
 - **A builder method that returns cached documents binds each one to the viewer's client,** as `Inbox.QueryByContext` does with `ActivityStream.UserClient`. Otherwise names and avatars render empty.
 - **`QueryBuilder` and `benpate/table` methods return a copy.** Chain them or assign the result; an unchained call has no effect.
-- **A `QueryBuilder` filter names the bson field, in its stored case.** A wrong name matches no documents and raises no error. `CaseInsensitive` is a collation on values, not field names.
+- **A `QueryBuilder` filter names the bson field, in its stored case.** A wrong name matches no documents and raises no error. exp-builder uses the URL parameter's name as the field unless `WithAlias` renames it, so `?groupId=` on Users needs `WithAlias("groupIds")` (BUG-004106). `CaseInsensitive` is a collation on values, not field names.
 
 ## Individual steps
 
+- **An empty value in `PipelineResult.Headers` deletes the header (`WithoutHeader`).** That is how `set-frame-policy` removes the `X-Frame-Options` that `middleware.SecurityHeaders` set before the pipeline ran. It also replaces the whole `Content-Security-Policy`, so a future script policy must be merged into it (BUG-002968).
 - **[StepViewHTML](step_ViewHTML.go) sends ETag/Last-Modified but does not answer 304.** A parent page goes stale when a child changes.
 - **`sort` loads each key inside the owner's scope.** A model with no rule in `sortScope` is refused; a new one needs a rule and a `TestSortScope` row.
 - **`sort-widgets` treats an absent location field as "unchanged" and `""` as "empty".** This keeps a form without placement data from deleting every widget.

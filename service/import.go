@@ -278,6 +278,24 @@ func (service *Import) HardDeleteByID(session data.Session, userID primitive.Obj
 	return service.collection(session).HardDelete(criteria)
 }
 
+// DeleteByUserID HARD DELETEs every Import into the provided User, with its items and stored credentials
+func (service *Import) DeleteByUserID(session data.Session, userID primitive.ObjectID) error {
+
+	const location = "service.Import.DeleteByUserID"
+
+	// Remove the items first, so no Import is left pointing at nothing
+	if err := service.importItemService.DeleteByUserID(session, userID); err != nil {
+		return derp.Wrap(err, location, "Deleting ImportItems", userID)
+	}
+
+	// RULE: Hard delete, because an Import holds the source server's OAuth token
+	if err := service.collection(session).HardDelete(exp.Equal("userId", userID)); err != nil {
+		return derp.Wrap(err, location, "Deleting Imports", userID)
+	}
+
+	return nil
+}
+
 /******************************************
  * Custom Actions
  ******************************************/
@@ -516,7 +534,6 @@ func (service *Import) ImportAttachments(session data.Session, importRecord *mod
 		document := make([]byte, 0)
 		txn := remote.Get(attachment.ID()).
 			With(options.BearerAuth(importRecord.OAuthToken.AccessToken)).
-			With(options.Debug()).
 			Result(&document)
 
 		if err := txn.Send(); err != nil {

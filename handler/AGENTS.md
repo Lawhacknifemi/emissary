@@ -39,6 +39,7 @@ The Mastodon API has its own [AGENTS.md](mastodon/AGENTS.md); shared ActivityPub
 
 - **A guest link's GET only draws `guest-signin-confirm`; the POST decides again** (BUG-314). `decideGuestLink` is the whole decision. An add link fills only in that guest's own session, and a masquerade is refused.
 - **Checkout does not sign anyone in from the email Stripe reports,** because Stripe does not verify it. `PostIdentitySigninWithJWT` is the only handler that sets a guest cookie, and `GetCheckout` locks `customerEmail` to a signed-in guest's address.
+- **Checkout grants a Privilege only after Stripe reports the session paid, through one function that the return URL and the webhook share** (`stripe_fulfillCheckoutSession`). Only the call that returns `CheckoutStatusGranted` sends the signin link, so a replayed return URL or a retried event sends no mail (BUG-003345).
 - **`PostResetPassword` reveals an SMTP failure for an existing account on purpose,** so members are not stranded by a broken mail server.
 - **The first owner account gets a default password only when the Domain `IsLocalhost()`** (`createOwner` in [../service/domain.go](../service/domain.go)).
 - **The setup console's only protection is `mw.Localhost()` and `mw.CrossOriginProtection()`.** No setup route may serve more than its forms show (BUG-306). Fragment endpoints redirect non-htmx requests before touching the factory ([setup_fragments_test.go](setup_fragments_test.go)).
@@ -46,6 +47,8 @@ The Mastodon API has its own [AGENTS.md](mastodon/AGENTS.md); shared ActivityPub
 
 ## ActivityPub
 
+- **The inbox judges a delivery twice: the wire gate by sender identity, then `Rule.ReceivedDisposition` by sender and content once the object is loaded.** Someone else's Create, Update, or Announce that a MUTE or BLOCK matches is accepted and never stored or notified, and is still routed, so replies keep their thread and boosts their counts (`inbox_DropContent`). Only the identity check answers 401 (RULES.md D3). Likes, Undos, Deletes, and MLS are never dropped for their content.
+- **Every inbox collection and SSE topic serves `emissary:labels`** (`CollectionIteratorWithLabels`, `LabeledJSON`). MLS from a blocked sender is stored on purpose, and the label is the only thing that tells a client to hide it.
 - **Collection pages drop any item with an empty `id`, and single-activity routes answer 404.** Paging reads the query results, not the rendered items, so an omitted item does not end the collection.
 - **Outboxes read `service.Outbox2` only.** `PagingSummary` applies the reader's permissions to `totalItems`, `PagedCollection` returns a map so a zero `totalItems` survives, and a hidden activity answers 404.
 - **`outbox_Wildcard` refuses an activity with no `to`, `cc`, `bto`, or `bcc`.** The check stays there, not in `Outbox2.PutUserActivity`, where a refusal would roll back the caller's own write.
@@ -55,14 +58,17 @@ The Mastodon API has its own [AGENTS.md](mastodon/AGENTS.md); shared ActivityPub
 - **A hannibal Document with no type reports `vocab.Unknown`, not `""`.** Test for the type you need.
 - **The `@application` inbox uses `activitypub.ReceiveSigned`, because a relay signs posts by other actors.** The signature proves who delivered an activity, not who wrote it. When the signer is not the activity's actor, `queueRelayed` queues it only if `Relay.IsAccepted`. When it is, `Rule.IsActorBlocked` runs before the router. Every outcome answers 202, so blocks and followed relays are not revealed.
 - **An `Accept` or `Reject` changes a Relay only when `Relay.LoadByFollowActivityID` finds it and the verified sender matches.** The handlers pass `senderID`, not the body's `actor`.
+- **Every MLS route and the inbound MLS path check `Domain.UserCanMLS`.** The admin's encrypted-messaging mode is enforced nowhere else, so a route without the check ignores it (BUG-004357). Inbound MLS for a barred User is accepted and not stored (`inbox_SuppressStorage`), so the sender cannot tell.
 - **The `/@:userId/sse` alias stays unguarded.** It ignores `:userId`, and an ownership 404 would flood the error log from stale tabs.
 
 ## OAuth and IndieAuth
 
 - **`loadAuthorizationCode` is the one check for PKCE, client secret, `redirect_uri`, and User,** and both redemption endpoints call it.
-- **`PostOAuthRevoke` accepts a public client without a secret, but deletes a grant only when `IssuedRefreshSecret` accepts the token's secret,** because a refresh token's first segment is the authorization code.
+- **`PostOAuthRevoke` accepts a public client without a secret, but deletes a grant only when `IssuedRefreshSecret` accepts the token's secret,** because a refresh token's first segment is the grant ID, which every token of the grant carries.
+- **An authorization code is `<grant ID>.<secret>`, and `loadAuthorizationCode` matches the secret (`MatchCode`) before any other check.** A second use of a matched code deletes the grant and answers 4xx, so the deletion commits (BUG-005889).
 - **`model.OAuthUserTokenRequest.Validate` is not called by these handlers.**
 - **Every authorization redirect adds `iss` from `factory.Host()`.** Build the fragment with `url.Values` after `String()`, so values are encoded once.
+- **A refresh loads the grant's User, and a missing User revokes the grant (`requireGrantUser`).** The check runs before `RefreshGrant`, so a test of reuse detection stores a User for its grant.
 - **`oauthTokenError` answers a 4xx as RFC 6749 JSON and lets the transaction commit,** so a revocation on refresh-token reuse survives. Its description is `derp.Message`, so wrap messages are client-visible and must not include a credential.
 - **`RouteOAuthAuthorization` sends a body containing `code` or `grant_type` to redemption, and anything else to consent.**
 - **`grant_type` is required, implicit requests must name a scope, and minting an implicit token spends its code.**
@@ -73,4 +79,5 @@ The Mastodon API has its own [AGENTS.md](mastodon/AGENTS.md); shared ActivityPub
 
 ## Stripe
 
+- **Every Stripe webhook event is signature-verified, whatever the connection's mode, and an empty signing secret refuses every event,** because anyone can sign with an empty secret (BUG-003347).
 - **`PostSignupWebhook` returns an error for any event it cannot apply,** so Stripe retries; reapplying is safe. Empty Group tokens are refused, because seeded Groups have one (BUG-006095).

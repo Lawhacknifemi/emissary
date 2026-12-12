@@ -122,6 +122,9 @@ func (consumer Consumer) Run(task queue.Task) queue.Result {
 	case "PurgeImports":
 		return WithSession(consumer.serverFactory, args, PurgeImports)
 
+	case service.JWTPurgeTaskName:
+		return WithFactory(consumer.serverFactory, args, PurgeJWTKeys)
+
 	case "PurgeNotifications":
 		return WithSession(consumer.serverFactory, args, PurgeNotifications)
 
@@ -176,6 +179,21 @@ func (consumer Consumer) Run(task queue.Task) queue.Result {
 	case "SendNotificationEmails":
 		return WithFactory(consumer.serverFactory, args, SendNotificationEmails)
 
+	case service.TaskSearchIndexRebuild:
+		return WithFactory(consumer.serverFactory, args, SearchIndexRebuild)
+
+	case service.TaskSearchIndexRemove:
+		return WithSession(consumer.serverFactory, args, SearchIndexRemove)
+
+	case service.TaskSearchIndexStream:
+		return WithSession(consumer.serverFactory, args, SearchIndexStream)
+
+	case service.TaskSearchIndexUser:
+		return WithSession(consumer.serverFactory, args, SearchIndexUser)
+
+	case service.TaskSearchIndexUserStreams:
+		return WithFactory(consumer.serverFactory, args, SearchIndexUserStreams)
+
 	case "SendSearchResult":
 		return WithSession(consumer.serverFactory, args, SendSearchResult)
 
@@ -211,6 +229,9 @@ func (consumer Consumer) Run(task queue.Task) queue.Result {
 
 	case service.EncryptionKeyUpgradeTaskName:
 		return WithFactory(consumer.serverFactory, args, EncryptionKeyUpgrade)
+
+	case service.JWTUpgradeTaskName:
+		return WithFactory(consumer.serverFactory, args, JWTUpgrade)
 
 	case service.StreamFillFingerprintsTaskName:
 		return WithSession(consumer.serverFactory, args, StreamFillFingerprints)

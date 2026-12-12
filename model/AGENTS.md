@@ -30,7 +30,7 @@ Models contain data and vocabulary only; behavior lives in [service](../service/
 - **`ActorTypeSearchQuery` equals `FollowerTypeSearch`, and `ActorTypeSearchDomain` equals `FollowerTypeSearchDomain`.** Code that uses the wrong one works only by coincidence, so never change one value alone.
 - **An empty `MerchantAccount.StateID` means a finished account.** Records saved before states existed have none, so `NewMerchantAccount` leaves it empty, `IsPending()` tests `PENDING` alone, usable-account queries filter `NotEqual("stateId", PENDING)`, and `Save` stores empty as `READY`. An import keeps `PENDING` only when the export says so.
 - **A `Relay` literal reads as switched on.** `IsActive` means "not `OFF`", and only `NewRelay` sets `OFF`. A new catalog field goes into `SetCatalogDetails`, `HasCatalogDetails`, and `RelayFields()` together.
-- **Only the service writes `Stream.IsOutbox` and `Stream.Fingerprint`.** Neither is in `StreamSchema`, and `fingerprint` is `json:"-"`. `IsPublished` returns the flag and does not read a date.
+- **Only the service writes `Stream.IsOutbox`, `Stream.Fingerprint`, `Stream.ContentFingerprint`, and `Stream.EditDate`.** None is in `StreamSchema`, and both fingerprints are `json:"-"`. `IsPublished` returns the flag and does not read a date.
 - **`Stream.MarkSaved` resets every `delta` field, `Syndication` included.** Assign them through `Set`. `service.Stream.Save` passes `Syndication.Added()` and `Deleted()` to the outbox task before the reset.
 - **`publishDateTime` is a lossless view of `PublishDate`.** A posted time in the same minute keeps the stored seconds, a blank leaves the date alone, and years past 9999 are not read or written. `0` is the only special value.
 
@@ -44,7 +44,9 @@ Models contain data and vocabulary only; behavior lives in [service](../service/
 ## Security
 
 - **`Encrypt` mints a fresh nonce for every value on every seal.** A reused (key, nonce) pair breaks AES-GCM. `nonceFor` length-checks stored nonces because GCM panics on a bad length, and `Decrypt` keeps its fallback to the legacy `Nonce` field.
-- **`Encrypt` sets the plaintext map to nil, and a `Vault` that is kept is handed out as `Clone()`.** A struct copy shares its maps. Assign nil rather than `clear()`, because a published copy may still reference the map.
+- **No `Vault` method writes into a map in place; each write replaces the map (`withKey`, `withoutKey`, and `Encrypt`'s fresh maps).** A struct copy of a cached Connection shares every map with the cache, so an in-place write reaches every request and two at once crash the process (`TestVault_StructCopy_Concurrent`).
+- **Every successful `Encrypt` sets the plaintext map to nil, and a failed one changes nothing.** Assign nil rather than `clear()`, because a struct copy may still reference the map.
+- **A `Clone` or `Copy` shares no memory with its original, and its test walks every field (`requireNoSharedMemory`, `requireEveryFieldSet`).** A field added to `Vault` or `Connection` fails those tests until the copy handles it.
 - **`Follower.Data["secret"]` is plaintext on purpose.** It authorizes only that address's confirm and unsubscribe links; do not move it into a `Vault`.
 - **`DetectContentType` uses a filename only to choose audio or video inside a byte-confirmed container.** Byte sniffing is the security boundary (`TestDetectContentType_FilenameCannotPromote`).
 
@@ -52,6 +54,7 @@ Models contain data and vocabulary only; behavior lives in [service](../service/
 
 - **`Rule.MatchKey` is the identity; `Trigger` is display-only.** `service.Rule.Save` computes it, and it stays out of `RuleSchema` and `GetPointer` so no form can set it.
 - **The rule-side and document-side normalizers in [ruleMatchKey.go](ruleMatchKey.go) stay paired.** If they diverge, the key sets stop intersecting and rules fail open. `ActorMatchKeys` excludes TAG keys by design.
+- **A match-key builder never fetches.** A hannibal getter loads a bare URL through the document's client, so `UnwrapActivity` fetches a linked object; reach content through `ActivityObject` or `ObjectContent`, which check `IsMap` first.
 - **Hashtag URLs are absolute and built only in [hashtag.go](hashtag.go).** Its escaping matches `replace.Linkify`, so a `tag[].href` equals the anchor in the content.
 - **Social-only terms go in a Template's `socialSchema`, not `schema`.** Any `schema` property can be saved by an edit form; `SocialTargetSchema()` merges the two.
 - **The MLS `@context` is commented out of `User.GetJSONLD`.** Its 0.4.0 context is invalid JSON-LD and breaks Funkwhale follows. Restore it once upstream is fixed and a live actor expands with pyld; doing so federates one `Update` per User.

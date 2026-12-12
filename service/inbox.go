@@ -13,9 +13,9 @@ import (
 	"github.com/benpate/exp"
 	"github.com/benpate/hannibal"
 	"github.com/benpate/hannibal/collection"
+	"github.com/benpate/hannibal/streams"
 	"github.com/benpate/hannibal/vocab"
 	"github.com/benpate/rosetta/mapof"
-	"github.com/benpate/rosetta/ranges"
 	"github.com/benpate/rosetta/schema"
 	"github.com/benpate/rosetta/sliceof"
 	"github.com/benpate/turbine/queue"
@@ -345,6 +345,16 @@ func (service *Inbox) RangeByUser(session data.Session, userID primitive.ObjectI
 	return service.Range(session, criteria, options...)
 }
 
+// DeleteByUserID hard-deletes every InboxActivity that the provided User received
+func (service *Inbox) DeleteByUserID(session data.Session, userID primitive.ObjectID, note string) error {
+
+	if err := service.collection(session).HardDelete(exp.Equal("userId", userID)); err != nil {
+		return derp.Wrap(err, "service.Inbox.DeleteByUserID", "Deleting Inbox activities", userID, note)
+	}
+
+	return nil
+}
+
 // IsDuplicateActivity returns TRUE if the provided activityID has already been processed for this user (e.g. due to retries or multiple deliveries)
 func (service *Inbox) IsDuplicateActivity(session data.Session, userID primitive.ObjectID, activityID string) bool {
 
@@ -382,20 +392,18 @@ func (service *Inbox) publishRealtime(session data.Session, activity *model.Inbo
 // inboxRealtimeArgs returns PublishRealtimeMessage arguments for each topic an InboxActivity's visibility calls for
 func inboxRealtimeArgs(host string, activity *model.InboxActivity) []mapof.Any {
 
+	// Every topic carries the rule labels (4C), matching what its collection serves
+	payload := activity.LabeledJSON()
+
 	// Every activity nudges the "Inbox" topic for this User
 	result := []mapof.Any{
-		inboxRealtimeTopic(host, activity, realtime.TopicInboxActivity, activity.String()),
+		inboxRealtimeTopic(host, activity, realtime.TopicInboxActivity, payload),
 	}
 
 	// RULE: Public activities nudge nothing else
 	if activity.IsPublic {
 		return result
 	}
-
-	// The DM/MLS topics carry the rule labels (4C), matching what their collections serve.
-	// TODO(ben): revisit once the client half lands -- the labels in SSE payloads are not
-	// consumed yet, and this may be trimmable back to String() to save the work.
-	payload := activity.LabeledJSON()
 
 	result = append(result, inboxRealtimeTopic(host, activity, realtime.TopicInboxActivity_DirectMessage, payload))
 
@@ -433,35 +441,6 @@ func (service *Inbox) CollectionCount(session data.Session, userID primitive.Obj
 // collection page (collection.maxItemsPerPage) and trims client-side, so without this limit
 // MongoDB materializes and sorts the user's entire inbox only to have all but 60 rows discarded.
 const inboxPageMaxRows = 60
-
-// CollectionIterator returns the iterator function for this collection
-func (service *Inbox) CollectionIterator(session data.Session, userID primitive.ObjectID, criteria exp.Expression) collection.IteratorFunc {
-
-	const location = "service.Inbox.CollectionIterator"
-
-	return func(startAfter string) (iter.Seq[mapof.Any], error) {
-
-		// Add the "startAfter" criteria (if applicable)
-		if startAfter != "" {
-			marker := model.NewInboxActivity()
-			if err := service.LoadByActivityID(session, userID, startAfter, &marker); err == nil {
-				criteria = criteria.AndGreaterThan("_id", marker.InboxActivityID)
-			}
-		}
-
-		// Get InboxActivitys for this User (sorted by insertion date), capped at one page
-		result, err := service.RangeByUser(session, userID, criteria, option.SortAsc("_id"), option.MaxRows(inboxPageMaxRows))
-
-		if err != nil {
-			return nil, derp.Wrap(err, location, "Creating iterator", "userID", userID.Hex())
-		}
-
-		// Map into a range of JSON-LD objects
-		return ranges.Map(result, func(item model.InboxActivity) mapof.Any {
-			return item.GetJSONLD()
-		}), nil
-	}
-}
 
 // labelChunkSize is the batching knob for CollectionIteratorWithLabels: one rules query per this
 // many items. It is deliberately independent of the collection page size -- if the two drift, the
@@ -535,18 +514,18 @@ func (service *Inbox) CollectionIteratorWithLabels(session data.Session, userID 
 	}
 }
 
-// chunkRules queries the viewer's Rules matching any sender in the chunk: ONE indexed query for
-// the whole chunk, evaluated per-item in memory afterward.
+// chunkRules queries the viewer's Rules matching any item in the chunk, by sender or content: ONE
+// indexed query for the whole chunk, evaluated per-item in memory afterward.
 func (service *Inbox) chunkRules(session data.Session, userID primitive.ObjectID, chunk []model.InboxActivity, ruleService *Rule) []model.RuleSummary {
 
 	const location = "service.Inbox.chunkRules"
 
-	// Union the actor match keys across the chunk (the engine re-checks membership per item,
-	// so a broader set is safe by design)
-	keys := make([]string, 0, len(chunk)*2)
+	// Union the match keys across the chunk (the engine re-checks membership per item, so a
+	// broader set is safe by design)
+	keys := make([]string, 0, len(chunk)*4)
 
 	for _, item := range chunk {
-		keys = append(keys, model.ActorMatchKeys(item.ActorID)...)
+		keys = append(keys, inboxMatchKeys(item)...)
 	}
 
 	rules, err := ruleService.QueryByMatchKeys(session, userID, keys)
@@ -569,10 +548,10 @@ func labeledChunkJSON(chunk []model.InboxActivity, rules []model.RuleSummary, no
 
 	for _, item := range chunk {
 
-		// Evaluate the viewer's current rules against this sender, then merge with the
+		// Evaluate the viewer's current rules against this item, then merge with the
 		// receive-time stamp (ties keep the current attribution -- the persisted rule may have
 		// been deleted since)
-		current := model.NewRuleDispositionForKeys(model.ActorMatchKeys(item.ActorID), rules, now)
+		current := model.NewRuleDispositionForKeys(inboxMatchKeys(item), rules, now)
 		merged := current.Merge(item.Disposition)
 
 		// Apply (or scrub) the reserved labels property on the served JSON
@@ -587,4 +566,10 @@ func labeledChunkJSON(chunk []model.InboxActivity, rules []model.RuleSummary, no
 	}
 
 	return result
+}
+
+// inboxMatchKeys returns the keys a stored inbox row is judged by: its sender, and the author and
+// hashtags of the post it carries. The stored activity has no client, so nothing is fetched.
+func inboxMatchKeys(item model.InboxActivity) []string {
+	return append(model.ActorMatchKeys(item.ActorID), model.DocumentMatchKeys(model.ActivityObject(streams.NewDocument(item.RawActivity)))...)
 }

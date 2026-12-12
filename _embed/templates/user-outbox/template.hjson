@@ -9,7 +9,6 @@
 	extends:["base-social", "base-intent", "base-outbox"]
 	containedBy: []
 	tagPaths:["statusMessage"]
-	tagUrl:"/search?q="
 	outboxMap: {
 		Note: outbox-message
 	}
@@ -126,19 +125,6 @@
 			]
 		}
 
-		edit-template: {
-			roles:["self"]
-			steps:[{
-				do:"as-modal"
-				steps:[
-					{do:"edit-template", title:"Choose Profile Template", inboxTemplate:true, outboxTemplate:true}
-					{do:"save"}
-					{do:"refresh-page"}
-				],
-				background:"view"
-			}]
-		}
-
 		links: {
 			roles: ["self"]
 			steps: [
@@ -199,13 +185,6 @@
 			]
 		}
 
-		feed: {
-			roles:["anonymous"]
-			steps:[
-				{do:"view-feed"}
-			]
-		}
-		
 		delete: {
 			roles:["self"]
 			steps: [
