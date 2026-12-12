@@ -6,7 +6,6 @@ import (
 
 	"github.com/EmissarySocial/emissary/model"
 	"github.com/EmissarySocial/emissary/tools/postcommit"
-	"github.com/EmissarySocial/emissary/tools/random"
 	"github.com/benpate/data"
 	"github.com/benpate/data/option"
 	"github.com/benpate/derp"
@@ -346,11 +345,9 @@ func (service *Import) doAuthorize(record *model.Import) error {
 		return nil
 	}
 
-	// Generate random OAuth "challenge" data
-	record.OAuthChallenge, err = random.GenerateBytes(64)
-
-	if err != nil {
-		return derp.Wrap(err, location, "Generating random string")
+	// Generate the PKCE code_verifier for this authorization
+	if err := record.NewOAuthVerifier(); err != nil {
+		return derp.Wrap(err, location, "Generating PKCE code_verifier")
 	}
 
 	// Populate the Import record with the new OAuth configuration data
@@ -453,23 +450,10 @@ func (service *Import) doUndo(session data.Session, record *model.Import) error 
 		return derp.Wrap(err, location, "Ranging over ImportItems", record.ImportID)
 	}
 
-	// Undo each ImportItem record...
+	// RULE: Any failure fails the whole undo, so the transaction rolls back and the undo can run again
 	for item := range items {
-
-		// If this ImportItem was successful, then UNDO the imported record
-		if item.StateID == model.ImportItemStateDone {
-
-			if importable, err := service.locator(item.Type); err == nil {
-
-				if err := importable.UndoImport(session, &item); err != nil {
-					derp.Report(derp.Wrap(err, location, "Undoing imported record"))
-				}
-			}
-		}
-
-		// Delete the ImportItem
-		if err := service.importItemService.Delete(session, &item, "Undo"); err != nil {
-			derp.Report(derp.Wrap(err, location, "Umable to delete import item", item))
+		if err := service.undoItem(session, &item); err != nil {
+			return derp.Wrap(err, location, "Undoing ImportItem", item.ImportItemID)
 		}
 	}
 
@@ -477,6 +461,27 @@ func (service *Import) doUndo(session data.Session, record *model.Import) error 
 	record.DeleteDate = time.Now().Unix()
 
 	// Success!
+	return nil
+}
+
+// undoItem removes the record that one ImportItem imported, and then the ImportItem itself
+func (service *Import) undoItem(session data.Session, item *model.ImportItem) error {
+
+	const location = "service.Import.undoItem"
+
+	// Only a finished ImportItem created a record, and an unknown type created nothing
+	if item.StateID == model.ImportItemStateDone {
+		if importable, err := service.locator(item.Type); err == nil {
+			if err := importable.UndoImport(session, item); err != nil {
+				return derp.Wrap(err, location, "Removing imported record", item.LocalID)
+			}
+		}
+	}
+
+	if err := service.importItemService.Delete(session, item, "Undo"); err != nil {
+		return derp.Wrap(err, location, "Deleting ImportItem", item.ImportItemID)
+	}
+
 	return nil
 }
 

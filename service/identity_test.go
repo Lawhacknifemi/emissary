@@ -177,7 +177,7 @@ func (c *identityFakeCollection) find(t *testing.T, identityID primitive.ObjectI
 }
 
 // matchesIdentity reports whether an Identity satisfies a criteria on _id, emailAddress,
-// webfingerUsername, activityPubActor, or deleteDate. Anything else conservatively does not match.
+// webfingerUsername, activityPubActor, userId, or deleteDate. Anything else conservatively does not match.
 func matchesIdentity(criteria exp.Expression, record model.Identity) bool {
 
 	return criteria.Match(func(predicate exp.Predicate) bool {
@@ -203,6 +203,10 @@ func matchesIdentity(criteria exp.Expression, record model.Identity) bool {
 		case "activityPubActor":
 			value, ok := predicate.Value.(string)
 			return ok && record.ActivityPubActor == value
+
+		case "userId":
+			value, ok := predicate.Value.(primitive.ObjectID)
+			return ok && record.UserID == value
 
 		case "deleteDate":
 			value, ok := predicate.Value.(int)
@@ -375,6 +379,7 @@ func (it *identityFakeIterator[T]) Error() error { return nil }
 type identityFakeSession struct {
 	identities *identityFakeCollection
 	privileges *privilegeFakeCollection
+	users      *userFakeCollection
 	ctx        context.Context
 }
 
@@ -383,6 +388,10 @@ func (s identityFakeSession) Collection(name string) data.Collection {
 
 	if name == "Privilege" {
 		return s.privileges
+	}
+
+	if (name == "User") && (s.users != nil) {
+		return s.users
 	}
 
 	return s.identities
@@ -415,19 +424,20 @@ func newIdentityTestService(loader *stubActorLoader) (*Identity, identityFakeSes
 
 	privilegeService := NewPrivilege()
 
-	jwtService := NewJWT()
-	jwtService.Refresh(mockdb.New())
+	jwtService := newTestJWT(mockdb.New())
 
 	service := &Identity{
 		activityService:  loader,
 		jwtService:       &jwtService,
 		privilegeService: &privilegeService,
+		userService:      &User{},
 		host:             "https://a.example",
 	}
 
 	session := identityFakeSession{
 		identities: &identityFakeCollection{},
 		privileges: &privilegeFakeCollection{},
+		users:      &userFakeCollection{},
 		ctx:        postcommit.WithContext(context.Background(), postcommit.NewTasks()),
 	}
 
@@ -501,7 +511,7 @@ func TestSendGuestCode_ResolvesOnce(t *testing.T) {
 	require.True(t, ok)
 
 	// The code inside the message carries the RESOLVED actor id, not the typed handle
-	match := regexp.MustCompile(`/@guest/signin/([A-Za-z0-9._-]+)`).FindStringSubmatch(content)
+	match := regexp.MustCompile(`/@guest/signin/jwt\?token=([A-Za-z0-9._-]+)`).FindStringSubmatch(content)
 	require.Len(t, match, 2, "the message links to a guest code")
 
 	claims := jwt.MapClaims{}
@@ -509,6 +519,14 @@ func TestSendGuestCode_ResolvesOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.IdentifierTypeActivityPub, claims["T"])
 	require.Equal(t, alice, claims["A"])
+
+	// The Create and its Note share an id that names a hex hash of the code, never raw bytes
+	hashedID := regexp.MustCompile(`/@guest/signin/[0-9a-f]{64}$`)
+	activityID, ok := tasks[0].Arguments["id"].(string)
+	require.True(t, ok)
+	require.Regexp(t, hashedID, activityID)
+	require.Equal(t, activityID, object["id"])
+	require.NotContains(t, activityID, match[1], "the id never carries the code")
 }
 
 // TestSendGuestCode_UnknownActorFails pins that an unresolvable handle is reported, not sent
@@ -560,8 +578,7 @@ func TestSendGuestCode_ErrorCarriesNoCode(t *testing.T) {
 		service, session := newIdentityTestService(&stubActorLoader{})
 
 		// The signing key can be neither loaded nor stored, so no code is minted
-		jwtService := NewJWT()
-		jwtService.Refresh(unreachableServer{})
+		jwtService := newTestJWT(unreachableServer{})
 		service.jwtService = &jwtService
 
 		err := service.SendGuestCode(session, nil, model.IdentifierTypeEmail, address)

@@ -565,6 +565,32 @@ func (service *User) LoadByEmail(session data.Session, email string, result *mod
 	return err
 }
 
+// HasVerifiedEmailAddress returns TRUE when any User has proved, through a mailed link, that they hold this address
+func (service *User) HasVerifiedEmailAddress(session data.Session, emailAddress string) (bool, error) {
+
+	const location = "service.User.HasVerifiedEmailAddress"
+
+	// RULE: An empty address belongs to no one
+	if model.NormalizeEmailAddress(emailAddress) == "" {
+		return false, nil
+	}
+
+	// Two Users may share an address, so every User that holds it is checked
+	users, err := service.Range(session, exp.Equal("emailAddress", emailAddress), option.CaseSensitive(false))
+
+	if err != nil {
+		return false, derp.Wrap(err, location, "Loading Users by email address")
+	}
+
+	for user := range users {
+		if user.HasVerifiedEmail() {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
 // LoadByToken loads the single model.User that matches the provided token, which
 // may be either an ObjectID or a username
 func (service *User) LoadByToken(session data.Session, token string, result *model.User) error {
@@ -894,9 +920,8 @@ func (service *User) DeleteAvatar(session data.Session, user *model.User, note s
  * Email Methods
  ******************************************/
 
-// SendPasswordResetEmail generates a password reset code valid for the provided
-// duration, and emails it to the User
-func (service *User) SendPasswordResetEmail(session data.Session, user *model.User, duration time.Duration) error {
+// SendPasswordResetEmail generates a password reset code that lasts one hour, and emails it to the User
+func (service *User) SendPasswordResetEmail(session data.Session, user *model.User) error {
 
 	const location = "service.User.SendPasswordResetEmail"
 
@@ -904,7 +929,7 @@ func (service *User) SendPasswordResetEmail(session data.Session, user *model.Us
 	// failed instead of pointing someone at an inbox that will never receive it. The
 	// code is persisted before sending and is NOT rolled back, so it survives a retry.
 
-	if err := service.MakeNewPasswordResetCode(session, user, duration); err != nil {
+	if err := service.MakeNewPasswordResetCode(session, user, model.PasswordResetDurationReset); err != nil {
 		return derp.Wrap(err, location, "Making password reset", user.UserID)
 	}
 
@@ -915,26 +940,39 @@ func (service *User) SendPasswordResetEmail(session data.Session, user *model.Us
 	return nil
 }
 
+// SendInvitationEmail generates a password reset code that lasts 24 hours, and emails it to a new
+// User as an invitation to choose their first password
+func (service *User) SendInvitationEmail(session data.Session, user *model.User) error {
+
+	const location = "service.User.SendInvitationEmail"
+
+	// The email states the code's lifetime, so each email mints its own (BUG-005985)
+	if err := service.MakeNewPasswordResetCode(session, user, model.PasswordResetDurationWelcome); err != nil {
+		return derp.Wrap(err, location, "Making password reset", user.UserID)
+	}
+
+	if err := service.emailService.SendInvitation(user); err != nil {
+		return derp.Wrap(err, location, "Sending invitation", user.UserID)
+	}
+
+	// Come on in, the water's fine
+	return nil
+}
+
 // NotifySigninLockout emails the account owner that their account was temporarily
 // locked after repeated failed signin attempts
-func (service *User) NotifySigninLockout(session data.Session, username string) {
+func (service *User) NotifySigninLockout(session data.Session, userID primitive.ObjectID) {
 
 	const location = "service.User.NotifySigninLockout"
 
 	// RULE: this MUST NOT change the stored password, and swallows errors so it can run
 	// inline on signin. The lockout comes from unauthenticated input against a known
-	// username, so resetting a credential here would be CWE-645 all over again.
+	// account, so resetting a credential here would be CWE-645 all over again.
 
+	// Load the User that the locked login names
 	user := model.NewUser()
-	if err := service.LoadByUsername(session, username, &user); err != nil {
-
-		// A failed attempt against a username that does not exist has no owner to
-		// notify. This is an expected, high-volume case (attackers guess nonexistent
-		// usernames), so do not report it -- only report genuine load errors.
-		if !derp.IsNotFound(err) {
-			derp.Report(derp.Wrap(err, location, "Loading user by username", username))
-		}
-
+	if err := service.LoadByID(session, userID, &user); err != nil {
+		derp.Report(derp.Wrap(err, location, "Loading User", userID))
 		return
 	}
 

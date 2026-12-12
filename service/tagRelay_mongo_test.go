@@ -24,7 +24,8 @@ func newTagRelayTest(t *testing.T) (*TagRelay, *TagFollow, data.Session) {
 
 	tagFollowService := NewTagFollow()
 	// Only tags.pub is on, and these tests never reach it over the network
-	domainService := Domain{host: "https://local.example"}
+	domainService := Domain{}
+	domainService.setHost("https://local.example")
 	domainService.publish(newTestTagRelayDomain(true, false))
 
 	tagRelayService := TagRelay{tagFollowService: &tagFollowService, domainService: &domainService}

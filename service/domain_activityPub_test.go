@@ -129,7 +129,7 @@ func TestDecodeDomainPrivateKey(t *testing.T) {
 // TestDomain_WebFinger_AnnounceIntent confirms that the Domain's service Actor publishes its Announce intent beside the others.
 func TestDomain_WebFinger_AnnounceIntent(t *testing.T) {
 
-	service := &Domain{host: "https://example.com", hostname: "example.com"}
+	service := newTestDomainWithHost("https://example.com", "example.com")
 
 	resource := service.WebFinger()
 
@@ -142,7 +142,7 @@ func TestDomain_WebFinger_AnnounceIntent(t *testing.T) {
 func TestDomain_GetJSONLD_SharedInbox(t *testing.T) {
 
 	service, session := newTestDomainService(t, "example.com")
-	service.host = "https://example.com"
+	service.setHost("https://example.com")
 	service.publish(storeTestDomain(t, session, "example.com"))
 
 	actor, err := service.GetJSONLD(session)

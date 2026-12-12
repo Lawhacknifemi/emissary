@@ -50,7 +50,7 @@ type Domain struct {
 	themeService        *Theme
 	userService         *User
 	hostname            string
-	host                string
+	host                atomic.Pointer[string] // read by the Domain watcher's goroutine while Refresh writes it
 }
 
 // NewDomain returns a fully initialized Domain service
@@ -89,7 +89,32 @@ func (service *Domain) Refresh(factory *Factory) {
 	service.themeService = factory.Theme()
 	service.userService = factory.User()
 	service.hostname = factory.Hostname()
-	service.host = factory.Host()
+	service.setHost(factory.Host())
+
+	// A hostname change reaches the cached record without waiting for its next save
+	service.restampCachedHost()
+}
+
+// setHost publishes the host (with protocol) that every copy of the Domain is stamped with
+func (service *Domain) setHost(host string) {
+	service.host.Store(&host)
+}
+
+// restampCachedHost republishes the cached Domain when it was stamped with a different host
+func (service *Domain) restampCachedHost() {
+
+	current := service.cache.Load()
+
+	if current == nil {
+		return
+	}
+
+	if current.Host() == service.Host() {
+		return
+	}
+
+	// CompareAndSwap, so a record published since the Load is never replaced by an older one
+	service.cache.CompareAndSwap(current, service.stamped(*current))
 }
 
 // Start loads and publishes the Domain record, creating it on the first run, then upgrades the
@@ -343,7 +368,7 @@ func (service *Domain) inviteOwner(session data.Session, owner *model.User) {
 
 	// Report-and-continue: owner bootstrap must not fail because the welcome email bounced.
 	// The reset code is still issued, so the operator can recover once mail is fixed.
-	if err := service.userService.SendPasswordResetEmail(session, owner, model.PasswordResetDurationWelcome); err != nil {
+	if err := service.userService.SendInvitationEmail(session, owner); err != nil {
 		derp.Report(derp.Wrap(err, "service.Domain.inviteOwner", "Sending owner welcome email", owner.Username))
 	}
 }
@@ -453,8 +478,7 @@ func (service *Domain) Cached() *model.Domain {
 	}
 
 	// Publish a blank record only if nothing else got there first, so every caller shares one value
-	blank := model.NewWritableDomain()
-	service.cache.CompareAndSwap(nil, &blank)
+	service.cache.CompareAndSwap(nil, service.stamped(model.NewWritableDomain()))
 
 	return &service.cache.Load().Domain
 }
@@ -468,20 +492,28 @@ func (service *Domain) Load(session data.Session, writableDomain *model.Writable
 		return derp.Wrap(err, location, "Loading Domain record")
 	}
 
+	writableDomain.SetHost(service.Host())
 	return nil
 }
 
 // publish replaces the cached Domain record with a copy of the provided value
 func (service *Domain) publish(writableDomain model.WritableDomain) {
 
-	// The caller keeps its value and may go on editing it, so the cache holds its own maps and slices.
+	service.cache.Store(service.stamped(writableDomain))
+}
+
+// stamped returns a copy of writableDomain, with its own maps and slices, that builds its URLs from this server's host
+func (service *Domain) stamped(writableDomain model.WritableDomain) *model.WritableDomain {
+
+	// The caller keeps its value and may go on editing it, so the copy holds its own maps and slices.
 	// Clone is the embedded Domain's; the Journal holds only scalars and is copied as-is.
 	clone := model.WritableDomain{
 		Domain:  writableDomain.Clone(),
 		Journal: writableDomain.Journal,
 	}
 
-	service.cache.Store(&clone)
+	clone.SetHost(service.Host())
+	return &clone
 }
 
 // Save updates the value of this domain in the database and refreshes the in-memory cache.

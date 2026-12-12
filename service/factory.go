@@ -125,7 +125,7 @@ type Factory struct {
 
 // NewFactory creates a new factory tied to a MongoDB database.  The common database, the task
 // queue, and the server email service are read through serverFactory, so none is a parameter.
-func NewFactory(serverFactory ServerFactory, domain config.Domain, port string, contentService *Content, jwtService *JWT, registrationService *Registration, templateService *Template, themeService *Theme, widgetService *Widget, attachmentOriginals afero.Fs, attachmentCache afero.Fs, exportCache afero.Fs, httpCache *httpcache.HTTPCache, workingDirectory *mediaserver.WorkingDirectory) (*Factory, error) { // NOSONAR: this constructor really needs this many arguments.
+func NewFactory(serverFactory ServerFactory, domain config.Domain, port string, contentService *Content, registrationService *Registration, templateService *Template, themeService *Theme, widgetService *Widget, attachmentOriginals afero.Fs, attachmentCache afero.Fs, exportCache afero.Fs, httpCache *httpcache.HTTPCache, workingDirectory *mediaserver.WorkingDirectory) (*Factory, error) { // NOSONAR: this constructor really needs this many arguments.
 
 	const location = "domain.factory.NewFactory"
 	log.Info().Msg("Starting domain: " + domain.Hostname)
@@ -134,7 +134,6 @@ func NewFactory(serverFactory ServerFactory, domain config.Domain, port string, 
 	factory := Factory{
 		serverFactory:       serverFactory,
 		contentService:      contentService,
-		jwtService:          jwtService,
 		registrationService: registrationService,
 		themeService:        themeService,
 		templateService:     templateService,
@@ -150,6 +149,11 @@ func NewFactory(serverFactory ServerFactory, domain config.Domain, port string, 
 	}
 
 	factory.config.Hostname = domain.Hostname
+
+	// Each domain signs with keys shared in the common database, and names itself in every token.
+	// The closure reads the common database through the factory, so a reload never strands it.
+	jwtService := NewJWT(factory.commonServer, domain.Hostname, domain.DomainID)
+	factory.jwtService = &jwtService
 
 	// Create empty services, which Refresh populates.  This resolves circular dependencies, and lets
 	// service configurations reload separately from the services themselves.
@@ -375,7 +379,7 @@ func shouldStartDomainService(newConfig config.Domain, hasDatabaseChanged bool, 
 }
 
 // Close releases everything this factory owns, and is safe to call more than once.  Services
-// shared with the server, such as JWT and templates, stay open.
+// shared with the server, such as templates, stay open.
 func (factory *Factory) Close() {
 
 	factory.closeOnce.Do(func() {
@@ -475,6 +479,18 @@ func (factory *Factory) CommonDatabase() mongodb.Server {
 	}
 
 	return mongodb.NewServer(commonDatabase)
+}
+
+// commonServer returns the CURRENT shared database as a data.Server, or nil while it is disconnected
+func (factory *Factory) commonServer() data.Server {
+
+	// RULE: A nil interface, never the zero Server, so that a caller's nil check holds.
+	// The zero Server opens a session on a nil database, which panics at its first Collection.
+	if factory.serverFactory.CommonDatabase() == nil {
+		return nil
+	}
+
+	return factory.CommonDatabase()
 }
 
 // Server returns the connection to this domain's OWN database (not the shared common database)
@@ -909,7 +925,7 @@ func (factory *Factory) Icons() icon.Provider {
 	return Icons{}
 }
 
-// JWT returns an instance of the JWT Key Manager Service
+// JWT returns this domain's JWT service, which names this domain in every token it signs
 func (factory *Factory) JWT() *JWT {
 	return factory.jwtService
 }
@@ -949,19 +965,20 @@ func (factory *Factory) Steranko(session data.Session) *steranko.Steranko {
 	return steranko.New(
 		factory.SterankoUserService(session),
 		factory.JWT(),
-		steranko.WithSigninService(factory.SterankoSigninService(session)),
+		steranko.WithSigninService(factory.SterankoSigninService()),
 		steranko.WithPasswordHasher(hash.BCrypt(12), hash.Plaintext{}),
 	)
 }
 
 // SterankoUserService returns a SterankoUserService adapter for the provided database session
 func (factory *Factory) SterankoUserService(session data.Session) SterankoUserService {
-	return NewSterankoUserService(factory.Identity(), factory.User(), factory.Email(), session)
+	return NewSterankoUserService(factory.Identity(), factory.User(), factory.Email(), factory.JWT(), session)
 }
 
-// SterankoSigninService returns a SterankoSigninService adapter for the provided database session
-func (factory *Factory) SterankoSigninService(session data.Session) SterankoSigninService {
-	return NewSterankoSigninService(factory, session)
+// SterankoSigninService returns a SterankoSigninService adapter, which keeps its signin attempts
+// outside of any request's transaction
+func (factory *Factory) SterankoSigninService() SterankoSigninService {
+	return NewSterankoSigninService(factory)
 }
 
 // LookupProvider returns the LookupProvider service for this UserID
