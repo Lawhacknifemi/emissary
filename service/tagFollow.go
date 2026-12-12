@@ -192,6 +192,7 @@ func (service *TagFollow) QueueSubscribeAll(session data.Session) error {
 
 	const location = "service.TagFollow.QueueSubscribeAll"
 
+	// Load every TagFollow
 	tagFollows, err := service.Query(session, exp.All())
 
 	if err != nil {

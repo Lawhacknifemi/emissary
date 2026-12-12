@@ -99,6 +99,7 @@ func (service *Outbox2) SendUndoFollow(session data.Session, actorURL string, fo
 
 	const location = "service.Outbox2.SendUndoFollow"
 
+	// Wrap the original Follow in an Undo
 	undo := mapof.Any{
 		vocab.AtContext:         vocab.ContextTypeActivityStreams,
 		vocab.PropertyType:      vocab.ActivityTypeUndo,
@@ -108,12 +109,13 @@ func (service *Outbox2) SendUndoFollow(session data.Session, actorURL string, fo
 		vocab.PropertyTo:        streams.NewDocument(follow).Get(vocab.PropertyObject).IDs(),
 	}
 
-	// RULE: Relays such as FediBuzz and tags.pub refuse an Undo with no id, so name it after
-	// the Follow it reverses.  A Follow with no id leaves the fan-out to key on the body's hash.
+	// Name the Undo after the Follow it reverses.  Relays such as FediBuzz and tags.pub
+	// refuse an Undo with no id; without a Follow id, the fan-out keys on the body's hash.
 	if undoID := undoFollowID(follow.GetString(vocab.PropertyID)); undoID != "" {
 		undo[vocab.PropertyID] = undoID
 	}
 
+	// Send it on its way
 	if err := service.Send(session, undo); err != nil {
 		return derp.Wrap(err, location, "Sending Undo of a Follow", "followId: "+follow.GetString(vocab.PropertyID))
 	}

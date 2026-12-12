@@ -579,6 +579,7 @@ func (service *Domain) ObjectSave(session data.Session, object data.Object, note
 
 	const location = "service.Domain.ObjectSave"
 
+	// RULE: Only a WritableDomain can be saved here
 	writableDomain, ok := object.(*model.WritableDomain)
 
 	if !ok {
@@ -589,6 +590,7 @@ func (service *Domain) ObjectSave(session data.Session, object data.Object, note
 	previous := service.Cached()
 	tagRelaysChanged := (previous.TagRelayTagsPub != writableDomain.TagRelayTagsPub) || (previous.TagRelayBuzz != writableDomain.TagRelayBuzz)
 
+	// Save the Domain
 	if err := service.Save(session, writableDomain, note); err != nil {
 		return derp.Wrap(err, location, "Saving Domain")
 	}

@@ -244,9 +244,8 @@ func (service *TagRelay) Unsubscribe(session data.Session, value string) error {
 	return nil
 }
 
-// Sync brings every subscription in line with the relay providers the admin switched on.  It
-// undoes the subscriptions at providers that are off, and queues a subscription for every
-// followed tag at the providers that are on.
+// Sync follows every followed tag at the relay providers the admin switched on,
+// and unfollows it at the ones switched off
 func (service *TagRelay) Sync(session data.Session) error {
 
 	const location = "service.TagRelay.Sync"
@@ -336,13 +335,15 @@ func (service *TagRelay) relayActor(providerID string, relayName string) (stream
 
 	const location = "service.TagRelay.relayActor"
 
-	// The client stack turns "#name" into name@tags.pub, and FediBuzz names its actors by URL
+	// Name the relay's actor for this tag.  The client stack turns "#name" into
+	// name@tags.pub, and FediBuzz names its actors by URL
 	address := "#" + relayName
 
 	if providerID == model.TagRelayProviderBuzz {
 		address = TagRelayBuzzURL(relayName)
 	}
 
+	// Load the actor
 	actor, err := service.activityService.AppClient().Load(address)
 
 	if err != nil {

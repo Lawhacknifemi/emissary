@@ -154,7 +154,7 @@ func TestDomain_GetJSONLD_SharedInbox(t *testing.T) {
 	require.Equal(t, actor.GetString(vocab.PropertyInbox), endpoints.GetString(vocab.EndpointSharedInbox))
 }
 
-// TestDomain_PublicKeyPEM publishes the domain's key as SPKI, which relays like FediBuzz require
+// TestDomain_PublicKeyPEM publishes the domain's public key in SPKI ("PUBLIC KEY") format
 func TestDomain_PublicKeyPEM(t *testing.T) {
 
 	service, session := newTestDomainService(t, "example.com")
