@@ -219,6 +219,18 @@ func (service *StarterPack) QueryByInterests(session data.Session, values []stri
 	return service.Query(session, criteria, option.SortAsc("rank"), option.MaxRows(starterPackMaxResults))
 }
 
+// QueryByAuthor returns the synced StarterPacks made by the provided actor, up to maxRows
+func (service *StarterPack) QueryByAuthor(session data.Session, actorID string, maxRows int64) ([]model.StarterPack, error) {
+	criteria := exp.Equal("authorId", actorID).AndGreaterThan("syncDate", 0)
+	return service.Query(session, criteria, option.SortAsc("rank"), option.MaxRows(maxRows))
+}
+
+// QueryByAccount returns the synced StarterPacks that list the provided actor, up to maxRows
+func (service *StarterPack) QueryByAccount(session data.Session, actorID string, maxRows int64) ([]model.StarterPack, error) {
+	criteria := exp.Equal("accounts.actorId", actorID).AndGreaterThan("syncDate", 0)
+	return service.Query(session, criteria, option.SortAsc("rank"), option.MaxRows(maxRows))
+}
+
 /******************************************
  * Background Tasks
  ******************************************/

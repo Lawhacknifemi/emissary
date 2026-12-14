@@ -77,3 +77,41 @@ func TestStarterPack_Sync(t *testing.T) {
 	require.Len(t, empty.Accounts, 1)
 	require.Equal(t, "This address has no accounts to follow", empty.SyncError)
 }
+
+// TestStarterPack_QueryByAuthorAndAccount finds synced packs by who made them and by who is in them
+func TestStarterPack_QueryByAuthorAndAccount(t *testing.T) {
+
+	_, session := newOnboardingTest(t, true)
+	service := NewStarterPack()
+
+	// "first" and "second" share an author, and "unsynced" has never been copied
+	first := saveTestStarterPack(t, session, "first", "tech", 2, true)
+	first.AuthorID = "https://djs.social/users/curator"
+	require.NoError(t, session.Collection("StarterPack").Save(&first, "test"))
+
+	second := saveTestStarterPack(t, session, "second", "tech", 1, true)
+	second.AuthorID = "https://djs.social/users/curator"
+	require.NoError(t, session.Collection("StarterPack").Save(&second, "test"))
+
+	unsynced := saveTestStarterPack(t, session, "unsynced", "tech", 3, false)
+	unsynced.AuthorID = "https://djs.social/users/curator"
+	require.NoError(t, session.Collection("StarterPack").Save(&unsynced, "test"))
+
+	names := func(starterPacks []model.StarterPack, err error) []string {
+		require.NoError(t, err)
+		result := make([]string, 0, len(starterPacks))
+		for _, starterPack := range starterPacks {
+			result = append(result, starterPack.Name)
+		}
+		return result
+	}
+
+	// By author, in rank order, synced only, and capped
+	require.Equal(t, []string{"second", "first"}, names(service.QueryByAuthor(session, "https://djs.social/users/curator", 10)))
+	require.Equal(t, []string{"second"}, names(service.QueryByAuthor(session, "https://djs.social/users/curator", 1)))
+	require.Empty(t, names(service.QueryByAuthor(session, "https://djs.social/users/nobody", 10)))
+
+	// By account listed inside the pack
+	require.Equal(t, []string{"first"}, names(service.QueryByAccount(session, "https://djs.social/users/first", 10)))
+	require.Empty(t, names(service.QueryByAccount(session, "https://djs.social/users/unsynced", 10)))
+}

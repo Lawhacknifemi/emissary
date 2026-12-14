@@ -24,6 +24,8 @@ func Mastodon(serverFactory *server.Factory) toot.API[model.Authorization] {
 		GetAccount_Lists:                mastodon.GetAccount_Lists(serverFactory),
 		PostAccount_RemoveFromFollowers: mastodon.PostAccount_RemoveFromFollowers(serverFactory),
 		GetAccount_Collections:          mastodon.GetAccount_Collections(serverFactory),
+		GetAccount_InCollections:        mastodon.GetAccount_InCollections(serverFactory),
+		GetCollection:                   mastodon.GetCollection(serverFactory),
 		GetAccount_Followers:            mastodon.GetAccount_Followers(serverFactory),
 		GetAccount_Following:            mastodon.GetAccount_Following(serverFactory),
 		GetAccount_FeaturedTags:         mastodon.GetAccount_FeaturedTags(serverFactory),
