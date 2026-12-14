@@ -25,8 +25,11 @@ import (
  * https://docs.joinmastodon.org/methods/collections/
  ******************************************/
 
+// collectionsDefaultLimit is the page size when a client asks for none
+const collectionsDefaultLimit = 40
+
 // collectionsMaxLimit is the most Collections returned in one page
-const collectionsMaxLimit = 40
+const collectionsMaxLimit = 80
 
 // GetCollection implements the Mastodon "view a collection" endpoint
 func GetCollection(serverFactory *server.Factory) func(model.Authorization, txn.GetCollection) (object.CollectionWithAccounts, error) {
@@ -72,10 +75,13 @@ func GetCollection(serverFactory *server.Factory) func(model.Authorization, txn.
 		accountIDs := starterPackAccountIDs(factory, session, starterPack)
 		authorID := starterPackAuthorID(factory, session, starterPack)
 
-		accounts := make([]object.Account, 0, len(starterPack.Accounts))
+		// Load each account's full profile, with its counts, and use what the pack saved for any that won't load
+		accounts := loadRemoteAccounts(factory.ActivityStream().AppClient(), factory, session, starterPack.ActorIDs())
 
 		for index, account := range starterPack.Accounts {
-			accounts = append(accounts, starterPackAccount(account, accountIDs[index], host))
+			if accounts[index].DisplayName == "" {
+				accounts[index] = starterPackAccount(account, accountIDs[index], host)
+			}
 		}
 
 		// Stars of the show
@@ -87,38 +93,38 @@ func GetCollection(serverFactory *server.Factory) func(model.Authorization, txn.
 }
 
 // GetAccount_Collections implements the Mastodon "view an account's collections" endpoint
-func GetAccount_Collections(serverFactory *server.Factory) func(model.Authorization, txn.GetAccount_Collections) ([]object.Collection, toot.PageInfo, error) {
+func GetAccount_Collections(serverFactory *server.Factory) func(model.Authorization, txn.GetAccount_Collections) (object.Collections, toot.PageInfo, error) {
 
 	const location = "handler.mastodon.GetAccount_Collections"
 
-	return func(_ model.Authorization, t txn.GetAccount_Collections) ([]object.Collection, toot.PageInfo, error) {
+	return func(_ model.Authorization, t txn.GetAccount_Collections) (object.Collections, toot.PageInfo, error) {
 
 		result, err := accountCollections(serverFactory, t.Host, t.AccountID, t.Limit, t.Offset, (*service.StarterPack).QueryByAuthor)
 
 		if err != nil {
-			return nil, toot.PageInfo{}, derp.Wrap(err, location, "Loading collections", t.AccountID)
+			return object.Collections{}, toot.PageInfo{}, derp.Wrap(err, location, "Loading collections", t.AccountID)
 		}
 
 		// Curated with care
-		return result, toot.PageInfo{}, nil
+		return object.Collections{Collections: result}, toot.PageInfo{}, nil
 	}
 }
 
 // GetAccount_InCollections implements the Mastodon "view collections an account is in" endpoint
-func GetAccount_InCollections(serverFactory *server.Factory) func(model.Authorization, txn.GetAccount_InCollections) ([]object.Collection, toot.PageInfo, error) {
+func GetAccount_InCollections(serverFactory *server.Factory) func(model.Authorization, txn.GetAccount_InCollections) (object.Collections, toot.PageInfo, error) {
 
 	const location = "handler.mastodon.GetAccount_InCollections"
 
-	return func(_ model.Authorization, t txn.GetAccount_InCollections) ([]object.Collection, toot.PageInfo, error) {
+	return func(_ model.Authorization, t txn.GetAccount_InCollections) (object.Collections, toot.PageInfo, error) {
 
 		result, err := accountCollections(serverFactory, t.Host, t.AccountID, t.Limit, t.Offset, (*service.StarterPack).QueryByAccount)
 
 		if err != nil {
-			return nil, toot.PageInfo{}, derp.Wrap(err, location, "Loading collections", t.AccountID)
+			return object.Collections{}, toot.PageInfo{}, derp.Wrap(err, location, "Loading collections", t.AccountID)
 		}
 
 		// Where's Waldo?
-		return result, toot.PageInfo{}, nil
+		return object.Collections{Collections: result}, toot.PageInfo{}, nil
 	}
 }
 
@@ -196,11 +202,11 @@ func collectionsSession(serverFactory *server.Factory, hostname string) (*servic
 // collectionsPage clamps a requested page to sensible bounds
 func collectionsPage(limit int, offset int) (int, int) {
 
-	if (limit <= 0) || (limit > collectionsMaxLimit) {
-		limit = collectionsMaxLimit
+	if limit <= 0 {
+		limit = collectionsDefaultLimit
 	}
 
-	return limit, max(offset, 0)
+	return min(limit, collectionsMaxLimit), max(offset, 0)
 }
 
 // starterPackAuthorID returns the Mastodon account ID of the pack's author, or empty when it has none

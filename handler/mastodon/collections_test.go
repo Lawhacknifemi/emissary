@@ -17,8 +17,9 @@ func TestCollectionsPage(t *testing.T) {
 		require.Equal(t, wantOffset, gotOffset)
 	}
 
-	check(0, 0, collectionsMaxLimit, 0)
+	check(0, 0, collectionsDefaultLimit, 0)
 	check(10, 5, 10, 5)
+	check(80, 0, 80, 0)
 	check(500, -3, collectionsMaxLimit, 0)
 }
 
